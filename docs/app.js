@@ -19,6 +19,11 @@
     const res = await fetch("demo_data.json");
     const data = await res.json();
     demos = data.demos || [];
+    const manifest = data.manifest || [];
+    const mb = $("manifestBody");
+    if (mb) {
+      mb.innerHTML = manifest.map((m) => `<tr><td><code>${esc(m.file)}</code></td><td>${m.size_mb} MB</td><td><span class="badge ${m.in_github_repo ? "badge-ok" : "badge-warn"}">${m.in_github_repo ? "In GitHub Repo" : "Pre-computed Only (>100 MB)"}</span></td><td class="small muted">${esc(m.note)}</td></tr>`).join("");
+    }
     const sel = $("demoSelect");
     demos.forEach((d, i) => {
       const o = document.createElement("option");

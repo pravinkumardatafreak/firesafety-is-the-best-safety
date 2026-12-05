@@ -844,6 +844,12 @@ def run_australian_code_agent(model: SpatialModel, spec: AustralianCodeSpec) -> 
     heat_zones = [r for r in model.rooms if r.prefer_heat_detector]
     ca_rooms = [r for r in model.rooms if r.hazard_zone == "CA"]
     oh1_rooms = [r for r in model.rooms if r.hazard_zone == "OH1"]
+    pump_rooms = [r for r in model.rooms if "pump" in r.name.lower() or "riser" in r.name.lower()]
+    riser_coord = (pump_rooms[0].x, pump_rooms[0].y) if pump_rooms else (
+        exit_coords[0]
+        if exit_coords
+        else (model.min_x + 2.0 / model.unit_scale_to_m, model.min_y + 2.0 / model.unit_scale_to_m)
+    )
     class_info = NCC_CLASS_DEFAULTS.get(spec.ncc_class, NCC_CLASS_DEFAULTS["Class 9a (Healthcare / Clinic)"])
 
     grid_audit = (
@@ -865,6 +871,7 @@ def run_australian_code_agent(model: SpatialModel, spec: AustralianCodeSpec) -> 
         "pack": pack,
         "exit_anchors": exits,
         "exit_coords": exit_coords,
+        "riser_coord": riser_coord,
         "heat_zones": heat_zones,
         "ca_rooms": ca_rooms,
         "oh1_rooms": oh1_rooms,
@@ -1100,9 +1107,11 @@ def run_suppression_detection_agent(
     ca_rooms: list[RoomLabel] = code_profile["ca_rooms"]
     exit_coords: list[tuple[float, float]] = code_profile["exit_coords"]
     primary_anchor = exit_coords[0] if exit_coords else (
-        model.min_x + 1.5 / model.unit_scale_to_m,
-        model.min_y + 1.5 / model.unit_scale_to_m,
+        model.min_x + 2.5 / model.unit_scale_to_m,
+        model.min_y + 2.5 / model.unit_scale_to_m,
     )
+    riser_anchor = code_profile.get("riser_coord") or primary_anchor
+    fip_anchor = (primary_anchor[0] - (1.8 / model.unit_scale_to_m), primary_anchor[1] - (0.8 / model.unit_scale_to_m))
 
     nudged_total = 0
     mep_clash_logs: list[str] = []
@@ -1136,7 +1145,7 @@ def run_suppression_detection_agent(
             devices.append(dev)
             sprinkler_list.append(dev)
         sp_routes, pipe_m, hyd = _route_sized_sprinkler_pipework(
-            model, sprinkler_list, primary_anchor, code_profile["pack"]["min_remote_bar"]
+            model, sprinkler_list, riser_anchor, code_profile["pack"]["min_remote_bar"]
         )
         routes.extend(sp_routes)
     else:
@@ -1195,14 +1204,14 @@ def run_suppression_detection_agent(
                 device_type="FIP",
                 block_name="PYR_FIP",
                 layer="FA-SMOKE",
-                x=primary_anchor[0],
-                y=primary_anchor[1],
+                x=fip_anchor[0],
+                y=fip_anchor[1],
                 label="FIP-MAIN",
                 standard_ref="AS 1670.1 Cl 3.9",
                 spec_note="Fire Indicator Panel + Zone Control",
             )
         )
-        loop_routes, loop_m = _route_alarm_loop(model, detector_list, primary_anchor)
+        loop_routes, loop_m = _route_alarm_loop(model, detector_list, fip_anchor)
         routes.extend(loop_routes)
     else:
         loop_m = 0.0
@@ -1363,11 +1372,13 @@ def run_hydrant_egress_agent(
     devices: list[PlacedDevice] = []
     exit_pts: list[tuple[float, float]] = list(code_profile.get("exit_coords") or [])
     if not exit_pts:
+        m2 = 2.5 / model.unit_scale_to_m
         exit_pts = [
-            (model.min_x + 2.0 / model.unit_scale_to_m, model.min_y + 2.0 / model.unit_scale_to_m),
-            (model.max_x - 2.0 / model.unit_scale_to_m, model.max_y - 2.0 / model.unit_scale_to_m),
+            (model.min_x + m2, model.min_y + m2),
+            (max(model.min_x + m2, model.max_x - (3.5 / model.unit_scale_to_m)), model.min_y + m2),
         ]
 
+    u_1m = 1.0 / model.unit_scale_to_m
     if spec.include_hydrants:
         hy_pts = _greedy_cover_anchors(model, exit_pts, spec.hydrant_radius_m, max_items=30)
         rad_u = spec.hydrant_radius_m / model.unit_scale_to_m
@@ -1377,8 +1388,8 @@ def run_hydrant_egress_agent(
                     device_type="HYDRANT",
                     block_name="PYR_HYDRANT",
                     layer="FH-REEL",
-                    x=x,
-                    y=y,
+                    x=x + 0.8 * u_1m,
+                    y=y - 0.8 * u_1m,
                     label=f"FH-{idx}",
                     standard_ref="AS 2419.1 / NFPA 14",
                     radius_units=rad_u,
@@ -1389,15 +1400,14 @@ def run_hydrant_egress_agent(
     if spec.include_hose_reels:
         hr_pts = _greedy_cover_anchors(model, exit_pts, spec.hose_reel_radius_m, max_items=30)
         rad_u = spec.hose_reel_radius_m / model.unit_scale_to_m
-        offset = 1.2 / model.unit_scale_to_m
         for idx, (x, y) in enumerate(hr_pts, start=1):
             devices.append(
                 PlacedDevice(
                     device_type="HOSE_REEL",
                     block_name="PYR_HOSE_REEL",
                     layer="FH-REEL",
-                    x=x + offset,
-                    y=y,
+                    x=x + 2.4 * u_1m,
+                    y=y - 0.8 * u_1m,
                     label=f"FHR-{idx}",
                     standard_ref="AS 2441 / NFPA 14",
                     radius_units=rad_u,
@@ -1412,8 +1422,8 @@ def run_hydrant_egress_agent(
                     device_type="MCP",
                     block_name="PYR_MCP",
                     layer="FA-MCP",
-                    x=x - (0.9 / model.unit_scale_to_m),
-                    y=y,
+                    x=x - 0.8 * u_1m,
+                    y=y + 0.9 * u_1m,
                     label=f"MCP-{idx}",
                     standard_ref="AS 1670.1 / NFPA 72",
                     spec_note="Manual Call Point (Exit/Stair)",
@@ -1428,7 +1438,7 @@ def run_hydrant_egress_agent(
                     block_name="PYR_EXIT_SIGN",
                     layer="EL-EXIT",
                     x=x,
-                    y=y + (1.0 / model.unit_scale_to_m),
+                    y=y + 1.8 * u_1m,
                     label=f"EX-{idx}",
                     standard_ref="AS 2293.1 / NFPA 101",
                     spec_note="Illuminated Exit Sign",
@@ -1575,10 +1585,46 @@ def _build_interactive_svg(
         )
     parts.append("</g>")
 
+    # 2D Collision-avoiding label placement for A-ANNO and FP-SIZE so labels never overlap
+    placed_boxes: list[tuple[float, float, float, float]] = []
+
+    def _box_free(bx0: float, by0: float, bx1: float, by1: float) -> bool:
+        for ox0, oy0, ox1, oy1 in placed_boxes:
+            if bx0 < ox1 and bx1 > ox0 and by0 < oy1 and by1 > oy0:
+                return False
+        return True
+
+    def _room_priority(rm: RoomLabel) -> tuple[int, int]:
+        low = rm.name.lower()
+        # Prioritize genuine room/zone names over long existing pipe/valve annotations
+        is_room = any(
+            k in low
+            for k in (
+                "room", "area", "stair", "lobby", "triage", "consult", "kitchen",
+                "pantry", "ward", "office", "workshop", "work shop", "server", "zone",
+            )
+        )
+        return (0 if is_room else 1, len(rm.name))
+
     parts.append('<g data-layer="A-ANNO">')
-    for r in model.rooms[:140]:
+    seen_texts_near: list[tuple[float, float, str]] = []
+    for r in sorted(model.rooms, key=_room_priority):
+        if len(placed_boxes) >= 65:
+            break
+        txt = r.name[:22]
+        px, py = tx(r.x), ty(r.y)
+        # Skip duplicate identical labels within 45 SVG px
+        if any(st == txt and math.hypot(px - sx, py - sy) < 45.0 for sx, sy, st in seen_texts_near):
+            continue
+        w_est = max(24.0, len(txt) * 4.9)
+        bx0, by0, bx1, by1 = px - 3.0, py - 10.0, px + w_est + 3.0, py + 3.0
+        if not _box_free(bx0, by0, bx1, by1):
+            continue
+        placed_boxes.append((bx0, by0, bx1, by1))
+        seen_texts_near.append((px, py, txt))
         parts.append(
-            f'<text x="{tx(r.x):.1f}" y="{ty(r.y):.1f}" fill="#94a3b8" font-size="8.5">{html.escape(r.name[:24])}</text>'
+            f'<rect x="{bx0:.1f}" y="{by0:.1f}" width="{w_est + 4:.1f}" height="11.5" rx="2" fill="#0b1220" fill-opacity="0.78"/>'
+            f'<text x="{px:.1f}" y="{py:.1f}" fill="#cbd5e1" font-size="8">{html.escape(txt)}</text>'
         )
     parts.append("</g>")
 
@@ -1595,11 +1641,18 @@ def _build_interactive_svg(
     parts.append('<g data-layer="FP-SIZE">')
     pipe_callout_count = 0
     for rt in routes:
-        if rt.layer == "FP-PIPE" and rt.size_label and len(rt.points) >= 2 and pipe_callout_count < 35:
+        if rt.layer == "FP-PIPE" and rt.size_label and len(rt.points) >= 2 and pipe_callout_count < 24:
             mx = (rt.points[0][0] + rt.points[-1][0]) / 2.0
             my = (rt.points[0][1] + rt.points[-1][1]) / 2.0
+            sx, sy = tx(mx), ty(my)
+            w_est = len(rt.size_label) * 5.2 + 6.0
+            bx0, by0, bx1, by1 = sx - 2.0, sy - 11.0, sx + w_est, sy + 2.0
+            if not _box_free(bx0, by0, bx1, by1):
+                continue
+            placed_boxes.append((bx0, by0, bx1, by1))
             parts.append(
-                f'<text x="{tx(mx):.1f}" y="{ty(my) - 2:.1f}" fill="#7dd3fc" font-size="7" font-weight="bold">{html.escape(rt.size_label)}</text>'
+                f'<rect x="{bx0:.1f}" y="{by0:.1f}" width="{w_est:.1f}" height="11" rx="2" fill="#0f172a" stroke="#0284c7" stroke-width="0.6"/>'
+                f'<text x="{sx + 1:.1f}" y="{sy - 2.5:.1f}" fill="#7dd3fc" font-size="7.5" font-weight="bold">{html.escape(rt.size_label)}</text>'
             )
             pipe_callout_count += 1
     parts.append("</g>")
