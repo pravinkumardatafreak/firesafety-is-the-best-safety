@@ -1,0 +1,664 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Pyrova Project Readiness Copilot</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23dc2626'/%3E%3Ctext x='16' y='22' text-anchor='middle' font-family='sans-serif' font-size='18' font-weight='bold' fill='white'%3EP%3C/text%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="safety-banner" id="safetyBanner">
+    <strong>PROTOTYPE REVIEW WORKSPACE ONLY:</strong> Organizes project evidence and supports early review. Does NOT determine code compliance, create an engineered fire-protection design, or replace a licensed engineer or approved fire strategy. <strong>NOT FOR CONSTRUCTION.</strong>
+  </div>
+
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark">P</div>
+      <div>
+        <div class="brand-title">Pyrova Project Readiness Copilot</div>
+        <div class="brand-sub">Evidence-linked fire-protection intake, requirements review &amp; controlled handoff</div>
+      </div>
+    </div>
+    <div class="actor-controls">
+      <button class="btn btn-accent btn-sm" id="btnToggleGuide" type="button">How to Use (Live Guide)</button>
+      <label class="ctrl">
+        <span>Tenant</span>
+        <select id="tenantSelect">
+          <option value="tenant-default">Tenant A (Demo Contractor)</option>
+          <option value="tenant-secondary">Tenant B (Isolated)</option>
+        </select>
+      </label>
+      <label class="ctrl">
+        <span>Reviewer</span>
+        <input id="actorNameInput" type="text" value="Alex Morgan" maxlength="80" />
+      </label>
+      <label class="ctrl">
+        <span>Role</span>
+        <select id="actorRoleSelect"></select>
+      </label>
+    </div>
+  </header>
+
+  <section class="guide-bar" id="liveGuideBar">
+    <div class="guide-bar-head">
+      <div>
+        <strong>Interactive Workflow Guide</strong>
+        <span class="muted small"> — Click any step to jump &amp; run it live, or follow the progress badges as you work.</span>
+      </div>
+      <button class="btn btn-outline btn-sm" id="btnHideGuide" type="button">Hide Guide</button>
+    </div>
+    <div class="guide-steps" id="guideStepsGrid"></div>
+  </section>
+
+  <div class="app-shell">
+    <aside class="sidebar">
+      <div class="sidebar-header">
+        <h2>Projects</h2>
+        <button class="btn btn-primary btn-sm" id="btnShowNewProject">+ New</button>
+      </div>
+      <div id="projectList" class="project-list"></div>
+
+      <div class="sidebar-footer">
+        <div class="sample-box">
+          <div class="sample-title">Quick Demo Intake</div>
+          <p class="muted small">Create a project &amp; ingest the supplied DXF/TXT deliverables from <code>deliverables/</code> without altering originals.</p>
+          <label class="checkbox-row small">
+            <input type="checkbox" id="chkIncludeArchSources" />
+            <span>Also ingest architectural XREF sources (14 MB total)</span>
+          </label>
+          <button class="btn btn-accent btn-full" id="btnLoadSamples">Load Sample Workspace Pack</button>
+        </div>
+      </div>
+    </aside>
+
+    <main class="workspace" id="workspaceMain">
+      <div class="empty-hero" id="emptyState">
+        <div class="badge badge-info" style="margin-bottom:8px;">INTERACTIVE FIRE-SAFETY WORKSPACE</div>
+        <h2>Start from a CAD Plan or Project Intake in One Click</h2>
+        <p class="muted">Choose a live scenario below to watch the multi-agent pipeline inspect architectural DXFs, apply Australian NCC &amp; AS standards, and draft a layered fire-safety CAD drawing.</p>
+
+        <div class="quick-cards">
+          <div class="quick-card">
+            <div class="quick-icon">Hospital / Clinic</div>
+            <h3>1. Clinic Fire CAD Demo (Class 9a)</h3>
+            <p class="muted small">Creates a project, loads <code>Ground_Floor_Architectural_Source.dxf</code> (70m × 29m), and runs all 5 Australian fire-safety drafting agents.</p>
+            <button class="btn btn-primary btn-full" id="btnQuickClinic">Launch Clinic CAD Demo &rarr;</button>
+          </div>
+          <div class="quick-card">
+            <div class="quick-icon">Massive 164 MB CAD</div>
+            <h3>2. Workshop OAB-25A09 (Class 8)</h3>
+            <p class="muted small">Streams the 164 MB <code>OAB-25A09_Fire_Existing_Architectural_Source.dxf</code>, clusters geometry, and drafts OH2 sprinklers, hydrants &amp; egress.</p>
+            <button class="btn btn-accent btn-full" id="btnQuickMassive">Draft Massive 164 MB Plan &rarr;</button>
+          </div>
+          <div class="quick-card">
+            <div class="quick-icon">Your Files</div>
+            <h3>3. Upload Custom DXF / PDF</h3>
+            <p class="muted small">Create your own project intake, drag-and-drop architectural CAD drawings or PDF specs, and review evidence-linked requirements.</p>
+            <button class="btn btn-outline btn-full" id="btnQuickUpload">Create &amp; Upload Files &rarr;</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="projectView" class="hidden">
+        <div class="project-header">
+          <div>
+            <div class="title-row">
+              <h1 id="projTitle"></h1>
+              <span class="badge" id="projWorkflowBadge"></span>
+              <span class="badge" id="projContextBadge"></span>
+            </div>
+            <div class="muted small" id="projMetaLine"></div>
+          </div>
+          <div class="export-actions">
+            <button class="btn btn-outline btn-sm" id="btnExportCsv">Export CSV</button>
+            <button class="btn btn-outline btn-sm" id="btnExportJson">Export JSON</button>
+            <button class="btn btn-primary btn-sm" id="btnExportPdf">Export Handoff PDF</button>
+          </div>
+        </div>
+
+        <div class="stage-ribbon" id="elevenStageBar"></div>
+
+        <nav class="tabs" id="workspaceTabs">
+          <button class="tab active" data-tab="overview">1. Context &amp; Readiness</button>
+          <button class="tab" data-tab="documents">2. Documents &amp; ELT</button>
+          <button class="tab" data-tab="evidence">3. Evidence Explorer</button>
+          <button class="tab" data-tab="requirements">4. Bid &amp; Spec Audit</button>
+          <button class="tab" data-tab="clarifications">5. Clarifications &amp; Audit</button>
+          <button class="tab" data-tab="cadstudio">6. Design Engineer CAD Studio</button>
+          <button class="tab" data-tab="commercial">7. Estimator BOQ &amp; Commercial</button>
+        </nav>
+
+        <!-- TAB 1: OVERVIEW & CONTEXT -->
+        <section class="tab-panel active" id="tab-overview">
+          <div class="kpi-grid" id="kpiGrid"></div>
+
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h3>Project Regulatory &amp; Fire-Strategy Basis (Stage A)</h3>
+                <p class="muted small">Required context fields remain <code>UNVERIFIED</code> until explicitly confirmed by a human reviewer. The system never guesses jurisdiction or code edition.</p>
+              </div>
+              <span class="badge" id="ctxStatusPill"></span>
+            </div>
+            <form id="contextForm" class="form-grid">
+              <label>
+                <span>Country / Jurisdiction</span>
+                <input type="text" id="ctxCountry" required />
+              </label>
+              <label>
+                <span>State / Territory</span>
+                <input type="text" id="ctxState" required />
+              </label>
+              <label>
+                <span>Building Use / Classification</span>
+                <input type="text" id="ctxBuildingUse" required />
+              </label>
+              <label>
+                <span>Applicable Code Edition</span>
+                <input type="text" id="ctxCodeEdition" required />
+              </label>
+              <label>
+                <span>Approved Fire Strategy Status</span>
+                <select id="ctxFireStrategy">
+                  <option value="UNVERIFIED">UNVERIFIED</option>
+                  <option value="NOT_SUPPLIED">NOT_SUPPLIED</option>
+                  <option value="DRAFT_SUPPLIED">DRAFT_SUPPLIED</option>
+                  <option value="APPROVED_SUPPLIED">APPROVED_SUPPLIED</option>
+                </select>
+              </label>
+              <label>
+                <span>Verification Rationale</span>
+                <input type="text" id="ctxRationale" placeholder="e.g., Confirmed via client enquiry brief &amp; NCC check" />
+              </label>
+              <div class="form-actions full-span">
+                <label class="checkbox-row">
+                  <input type="checkbox" id="ctxMarkVerified" checked />
+                  <span>Mark context as human-verified (requires no field left as UNVERIFIED)</span>
+                </label>
+                <button type="submit" class="btn btn-primary">Save &amp; Record Decision</button>
+              </div>
+            </form>
+          </div>
+        </section>
+
+        <!-- TAB 2: DOCUMENTS & ELT -->
+        <section class="tab-panel" id="tab-documents">
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h3>Upload Document or New Revision (Stage B — Immutable ELT)</h3>
+                <p class="muted small">Originals are preserved by SHA-256 checksum. Supported: <code>.dxf</code>, <code>.pdf</code>, <code>.txt</code>, <code>.md</code>, <code>.csv</code>, <code>.json</code>.</p>
+              </div>
+            </div>
+            <form id="uploadForm">
+              <div class="drop-zone" id="uploadDropZone">
+                <div><strong>Drag &amp; drop a DXF, PDF, or TXT file here</strong> or click to browse</div>
+                <div class="muted small" id="dropZoneFileName">No file selected yet</div>
+                <input type="file" id="uploadFileInput" class="hidden-file-input" required />
+              </div>
+              <div class="upload-row" style="margin-top:10px;">
+                <input type="text" id="uploadRevLabel" value="Rev A" placeholder="Revision label (e.g. Rev B)" />
+                <select id="uploadSupersedeDoc">
+                  <option value="">New logical document</option>
+                </select>
+                <button type="submit" class="btn btn-primary">Upload &amp; Extract</button>
+              </div>
+            </form>
+            <div id="uploadFeedback" class="feedback-msg"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <h3>Document &amp; Revision Register</h3>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Document / File</th>
+                    <th>Type</th>
+                    <th>Revision</th>
+                    <th>Extraction Status</th>
+                    <th>Evidence</th>
+                    <th>SHA-256 (Prefix)</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="docTableBody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="card hidden" id="dxfPreviewCard">
+            <div class="card-header">
+              <div>
+                <h3 id="dxfPreviewTitle">CAD Sheet / Model Preview</h3>
+                <p class="muted small">Lightweight read-only SVG preview derived from DXF geometry &amp; text entities.</p>
+              </div>
+              <button class="btn btn-outline btn-sm" id="btnClosePreview">Close</button>
+            </div>
+            <div id="dxfPreviewContainer" class="svg-preview-box"></div>
+          </div>
+        </section>
+
+        <!-- TAB 3: EVIDENCE EXPLORER -->
+        <section class="tab-panel" id="tab-evidence">
+          <div class="card">
+            <div class="toolbar">
+              <input type="search" id="evidenceSearchInput" placeholder="Search extracted text, layers, room names, codes..." />
+              <select id="evidenceRevisionFilter">
+                <option value="">All revisions</option>
+              </select>
+              <select id="evidenceTypeFilter">
+                <option value="">All source types</option>
+                <option value="DXF_TEXT">DXF_TEXT</option>
+                <option value="DXF_LAYER">DXF_LAYER</option>
+                <option value="DXF_XREF">DXF_XREF</option>
+                <option value="PDF_PAGE">PDF_PAGE</option>
+                <option value="TEXT_LINE">TEXT_LINE</option>
+              </select>
+              <button class="btn btn-outline" id="btnSearchEvidence">Filter</button>
+            </div>
+            <div class="evidence-split">
+              <div class="evidence-list" id="evidenceList"></div>
+              <div class="evidence-detail" id="evidenceDetail">
+                <div class="muted">Select an evidence item to inspect its raw text, normalized text, CAD layer/handle or page reference, and extraction confidence.</div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB 4: BID & SPEC AUDIT (REQUIREMENTS & GAPS) -->
+        <section class="tab-panel" id="tab-requirements">
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h3>Bid &amp; Specification Audit (Stage 3 — Clause Coverage &amp; Conflicts)</h3>
+                <p class="muted small">Every automated proposal starts as <code>PROPOSED</code>, <code>CONFLICTING</code>, or <code>UNRESOLVED</code>. Click any citation pill to inspect its exact source.</p>
+              </div>
+              <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                <span class="badge badge-info" id="clauseCoverageBadge">0% Reviewed</span>
+                <button class="btn btn-outline btn-sm" id="btnShowAddReq">+ Add Manual Requirement</button>
+              </div>
+            </div>
+            <div class="ai-copilot-bar">
+              <input type="password" id="geminiKeyInput" placeholder="Optional Google AI Studio GEMINI_API_KEY (for AI review)" />
+              <button type="button" class="btn btn-accent btn-sm" id="btnRunAiReview">Run Google AI Studio Review</button>
+            </div>
+            <div id="aiReviewResult" class="req-uncertainty hidden" style="margin-bottom:10px;"></div>
+            <div class="filter-pills" id="reqFilterPills"></div>
+            <div id="requirementsList" class="req-list"></div>
+          </div>
+        </section>
+
+        <!-- TAB 5: CLARIFICATIONS & AUDIT -->
+        <section class="tab-panel" id="tab-clarifications">
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h3>Clarifications &amp; Decision Log (Stage D)</h3>
+                <p class="muted small">Track missing inputs, assigned owners, due dates, responses, and scope decisions.</p>
+              </div>
+              <button class="btn btn-primary btn-sm" id="btnShowNewClar">+ New Clarification</button>
+            </div>
+            <div id="clarificationsList" class="req-list"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h3>Audit Trail &amp; Traceability Log</h3>
+                <p class="muted small">Immutable log of uploads, context updates, reviewer decisions, exports, and access checks.</p>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Timestamp</th>
+                    <th>Actor &amp; Role</th>
+                    <th>Action</th>
+                    <th>Target</th>
+                    <th>Details</th>
+                    <th>Trace ID</th>
+                  </tr>
+                </thead>
+                <tbody id="auditTableBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB 6: AGENTIC CAD DRAFTING STUDIO (AUSTRALIAN CODES) -->
+        <section class="tab-panel" id="tab-cadstudio">
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h3>Multi-Agent Australian Fire-Safety CAD Drafter</h3>
+                <p class="muted small">
+                  Orchestrates 5 specialized agents (<code>GeometryClusterAgent</code> &rarr; <code>AustralianCodeAgent</code> &rarr; <code>SuppressionDetectionAgent</code> &rarr; <code>HydrantEgressAgent</code> &rarr; <code>CadDrafterQAAgent</code>) to generate a multi-layer AutoCAD <code>.dxf</code> concept drawing from massive architectural CAD plans.
+                </p>
+              </div>
+              <span class="badge badge-warn">DRAFT CONCEPT — AU ENGINEER SIGN-OFF REQUIRED</span>
+            </div>
+
+            <div class="preset-row" id="cadPresetRow">
+              <span class="small muted" style="font-weight:700;">Quick Australian Code Presets:</span>
+              <button type="button" class="pill" data-preset="clinic">Healthcare / Clinic (Class 9a • LH)</button>
+              <button type="button" class="pill" data-preset="workshop">Industrial Workshop (Class 8 • OH2)</button>
+              <button type="button" class="pill" data-preset="office">Commercial Office (Class 5 • LH)</button>
+              <button type="button" class="pill" data-preset="warehouse">Storage / Warehouse (Class 7b • OH3)</button>
+            </div>
+
+            <form id="cadDraftForm" class="form-grid">
+              <label class="full-span">
+                <span>Source Architectural CAD Plan (.dxf)</span>
+                <select id="cadSourceSelect" required></select>
+              </label>
+
+              <label>
+                <span>Jurisdiction Code Pack</span>
+                <select id="cadJurisdictionPack"></select>
+              </label>
+
+              <label>
+                <span>Building Class / Occupancy</span>
+                <select id="cadNccClass"></select>
+              </label>
+
+              <label>
+                <span>Sprinkler Hazard Class</span>
+                <select id="cadHazardClass">
+                  <option value="LH">LH — Light Hazard (3.6 m design / 4.6 m max)</option>
+                  <option value="OH1">OH1 — Ordinary Hazard 1 (3.2 m)</option>
+                  <option value="OH2">OH2 — Ordinary Hazard 2 (3.0 m)</option>
+                  <option value="OH3">OH3 — Ordinary Hazard 3 (2.8 m)</option>
+                  <option value="HHP">HHP — High Hazard Process (2.5 m)</option>
+                </select>
+              </label>
+
+              <label>
+                <span>Drawing Units</span>
+                <select id="cadUnitMode">
+                  <option value="AUTO">AUTO (Detect mm vs m)</option>
+                  <option value="MM">Millimeters (mm)</option>
+                  <option value="M">Meters (m)</option>
+                </select>
+              </label>
+
+              <label><span>Sprinkler Grid (m) — FP-SPRK</span><input type="number" id="cadSprinklerSpacing" step="0.1" min="1.5" max="10" value="3.6" /></label>
+              <label><span>Detector Grid (m) — FA-SMOKE</span><input type="number" id="cadDetectorSpacing" step="0.5" min="2" max="15" value="7.5" /></label>
+              <label><span>Hydrant Reach Radius (m) — FH-REEL</span><input type="number" id="cadHydrantRadius" step="1" min="10" max="60" value="36" /></label>
+              <label><span>Hose Reel Radius (m) — FH-REEL</span><input type="number" id="cadHoseRadius" step="1" min="10" max="60" value="36" /></label>
+              <label><span>Emergency Light Grid (m) — EL-EXIT</span><input type="number" id="cadEmLightSpacing" step="0.5" min="4" max="30" value="14" /></label>
+              <label><span>Max Travel Limit (m) — Egress</span><input type="number" id="cadMaxTravel" step="1" min="6" max="80" value="30" /></label>
+
+              <div class="full-span" style="display:flex;gap:14px;flex-wrap:wrap;padding:6px 0;">
+                <label class="checkbox-row"><input type="checkbox" id="chkIncSprinklers" checked /><span>Sprinklers + FP-PIPE / FP-SIZE</span></label>
+                <label class="checkbox-row"><input type="checkbox" id="chkIncDetection" checked /><span>Smoke/Heat + FA-MCP + Loop</span></label>
+                <label class="checkbox-row"><input type="checkbox" id="chkIncVoiceEvac" checked /><span>Voice Evac (VE-SPKR)</span></label>
+                <label class="checkbox-row"><input type="checkbox" id="chkIncCleanAgent" checked /><span>Clean Agent IT Rooms (CA-AGENT)</span></label>
+                <label class="checkbox-row"><input type="checkbox" id="chkIncHydrants" checked /><span>Hydrants (FH-REEL)</span></label>
+                <label class="checkbox-row"><input type="checkbox" id="chkIncHoseReels" checked /><span>Hose Reels (FH-REEL)</span></label>
+                <label class="checkbox-row"><input type="checkbox" id="chkIncEgress" checked /><span>Exit &amp; Emergency (EL-EXIT)</span></label>
+              </div>
+
+              <div class="form-actions full-span">
+                <div class="muted small" id="cadStudioFeedback">Select a CAD source (including massive 164 MB architectural DXFs) and click Run Agents.</div>
+                <button type="submit" class="btn btn-primary" id="btnRunCadAgents">Run 5-Agent AU Fire CAD Drafter</button>
+              </div>
+            </form>
+
+            <div class="live-pipeline hidden" id="cadLiveProgress"></div>
+          </div>
+
+          <div class="card hidden" id="cadDraftResultCard">
+            <div class="card-header">
+              <div>
+                <h3 id="cadResultTitle">Generated Australian Fire-Safety Drawing</h3>
+                <div class="muted small" id="cadResultMeta"></div>
+              </div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <button class="btn btn-outline btn-sm" id="btnZoomOut">-</button>
+                <button class="btn btn-outline btn-sm" id="btnZoomReset">Fit / 100%</button>
+                <button class="btn btn-outline btn-sm" id="btnZoomIn">+</button>
+                <button class="btn btn-ok btn-sm" id="btnSignoffDraft">Engineer Approve &amp; Sign-Off</button>
+                <button class="btn btn-primary btn-sm" id="btnDownloadGeneratedDxf">Download AutoCAD .DXF</button>
+              </div>
+            </div>
+
+            <div class="eng-checks-bar" id="cadEngChecksBox"></div>
+            <div class="agent-trace-grid" id="cadAgentTraceGrid"></div>
+
+            <div class="layer-toggles" id="cadLayerToggles"></div>
+            <div class="cad-inspector-bar" id="cadDeviceInspector">
+              <span>Tip: <strong>Scroll</strong> to zoom, <strong>drag</strong> to pan, and <strong>hover or click</strong> any fire-safety symbol to inspect its Australian Standard &amp; coordinates.</span>
+            </div>
+
+            <div class="cad-viewport" id="cadSvgViewport">
+              <div class="cad-canvas" id="cadSvgCanvas"></div>
+            </div>
+
+            <div class="two-col" style="margin-top:14px;">
+              <div>
+                <h4 style="margin:0 0 6px;">Concept Device Schedule (BOM)</h4>
+                <table class="data-table">
+                  <thead><tr><th>System / Standard</th><th>Qty</th></tr></thead>
+                  <tbody id="cadBomBody"></tbody>
+                </table>
+              </div>
+              <div>
+                <h4 style="margin:0 0 6px;">NCC Travel-Distance Review Alerts &amp; Basis</h4>
+                <div id="cadAlertsBox" class="stack-form"></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <h3>Generated Fire-Safety Drawings History</h3>
+            </div>
+            <div id="cadHistoryList" class="req-list"></div>
+          </div>
+        </section>
+
+        <!-- TAB 7: ESTIMATOR AUTO-BOQ & COMMERCIAL MANAGER -->
+        <section class="tab-panel" id="tab-commercial">
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h3>Estimator Auto-BOQ &amp; Catalogue Match (Stage 5)</h3>
+                <p class="muted small">Quantities extracted directly from CAD blocks &amp; pipe lengths and matched against Contractor Catalogue.</p>
+              </div>
+              <span class="badge badge-info" id="boqMatchBadge">No CAD draft yet</span>
+            </div>
+
+            <div class="toolbar">
+              <label class="small" style="display:flex;align-items:center;gap:6px;">
+                <span>Target Margin %</span>
+                <input type="number" id="boqMarginPct" value="22" min="0" max="75" step="0.5" style="width:80px;" />
+              </label>
+              <label class="small" style="display:flex;align-items:center;gap:6px;">
+                <span>Margin Floor %</span>
+                <input type="number" id="boqMarginFloor" value="18" min="0" max="60" step="0.5" style="width:80px;" />
+              </label>
+              <label class="small" style="display:flex;align-items:center;gap:6px;">
+                <span>Value Threshold ($)</span>
+                <input type="number" id="boqValueLimit" value="150000" min="1000" step="5000" style="width:110px;" />
+              </label>
+              <button type="button" class="btn btn-outline btn-sm" id="btnRecalcBoq">Recalculate BOQ &amp; Margin</button>
+            </div>
+
+            <div class="kpi-grid" id="boqKpiGrid"></div>
+
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>SKU</th>
+                    <th>Extracted Take-off Item</th>
+                    <th>Qty</th>
+                    <th>Unit</th>
+                    <th>Catalogue Match</th>
+                    <th>Unit Cost</th>
+                    <th>Line Cost</th>
+                    <th>Sell Price</th>
+                  </tr>
+                </thead>
+                <tbody id="boqTableBody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h3>Commercial Manager Guardrails &amp; Quote Issue Gate (Stage 6)</h3>
+                <p class="muted small">Zero drawings or quotes are issued without Named Engineer 2-Factor Sign-Off and Commercial Manager margin clearance.</p>
+              </div>
+              <span class="badge" id="commercialGateBadge">PENDING</span>
+            </div>
+            <div id="commercialGuardrailsList" class="stack-form" style="margin-bottom:12px;"></div>
+            <button type="button" class="btn btn-primary" id="btnCommercialApprove">Commercial Manager: Approve &amp; Issue Quote</button>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <!-- MODAL: NEW PROJECT -->
+  <div class="modal-backdrop hidden" id="modalNewProject">
+    <div class="modal">
+      <div class="modal-header">
+        <h3>Create New Project Intake</h3>
+        <button class="btn-icon" data-close="modalNewProject">&times;</button>
+      </div>
+      <form id="newProjectForm" class="stack-form">
+        <label><span>Project Name *</span><input type="text" id="npName" required placeholder="e.g., Westside Clinic Fire Upgrade" /></label>
+        <label><span>Client Name</span><input type="text" id="npClient" placeholder="e.g., NorthCare Health (or Unconfirmed)" /></label>
+        <label><span>Enquiry Reference</span><input type="text" id="npEnquiryRef" placeholder="e.g., ENQ-2026-041" /></label>
+        <label><span>Intake Owner *</span><input type="text" id="npOwner" required value="Alex Morgan" /></label>
+        <label><span>Due Date</span><input type="date" id="npDueDate" /></label>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline" data-close="modalNewProject">Cancel</button>
+          <button type="submit" class="btn btn-primary">Create Project</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: EDIT / DECIDE REQUIREMENT -->
+  <div class="modal-backdrop hidden" id="modalDecideReq">
+    <div class="modal">
+      <div class="modal-header">
+        <h3 id="decideReqModalTitle">Review Requirement</h3>
+        <button class="btn-icon" data-close="modalDecideReq">&times;</button>
+      </div>
+      <form id="decideReqForm" class="stack-form">
+        <input type="hidden" id="drReqId" />
+        <input type="hidden" id="drAction" />
+        <label><span>Statement</span><textarea id="drStatement" rows="3" required></textarea></label>
+        <label><span>Value / Basis</span><input type="text" id="drValue" /></label>
+        <label><span>Uncertainty Note</span><input type="text" id="drUncertainty" /></label>
+        <label><span>Decision Rationale *</span><input type="text" id="drRationale" required placeholder="Reason for accepting, editing, flagging conflict, or rejecting" /></label>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline" data-close="modalDecideReq">Cancel</button>
+          <button type="submit" class="btn btn-primary">Confirm Decision</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: NEW / UPDATE CLARIFICATION -->
+  <div class="modal-backdrop hidden" id="modalClarification">
+    <div class="modal">
+      <div class="modal-header">
+        <h3 id="clarModalTitle">New Clarification Question</h3>
+        <button class="btn-icon" data-close="modalClarification">&times;</button>
+      </div>
+      <form id="clarForm" class="stack-form">
+        <input type="hidden" id="clrEditId" />
+        <input type="hidden" id="clrLinkedReqId" />
+        <input type="hidden" id="clrEvidenceIds" />
+        <label><span>Question *</span><textarea id="clrQuestion" rows="3" required></textarea></label>
+        <div class="two-col">
+          <label><span>Owner *</span><input type="text" id="clrOwner" required value="Fire Engineer / Client" /></label>
+          <label><span>Due Date</span><input type="date" id="clrDueDate" /></label>
+        </div>
+        <div id="clrUpdateFields" class="hidden stack-form">
+          <label>
+            <span>Status</span>
+            <select id="clrStatus">
+              <option value="OPEN">OPEN</option>
+              <option value="AWAITING_RESPONSE">AWAITING_RESPONSE</option>
+              <option value="ANSWERED">ANSWERED</option>
+              <option value="CLOSED_SCOPE_CHANGED">CLOSED_SCOPE_CHANGED</option>
+              <option value="CLOSED_NO_CHANGE">CLOSED_NO_CHANGE</option>
+            </select>
+          </label>
+          <label><span>Response Received</span><textarea id="clrResponse" rows="2"></textarea></label>
+          <label><span>Decision Summary (impact on scope/assumptions)</span><input type="text" id="clrDecisionSummary" /></label>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline" data-close="modalClarification">Cancel</button>
+          <button type="submit" class="btn btn-primary">Save Clarification</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: ADD MANUAL REQUIREMENT -->
+  <div class="modal-backdrop hidden" id="modalAddReq">
+    <div class="modal">
+      <div class="modal-header">
+        <h3>Add Manual Requirement</h3>
+        <button class="btn-icon" data-close="modalAddReq">&times;</button>
+      </div>
+      <form id="addReqForm" class="stack-form">
+        <label>
+          <span>Category</span>
+          <select id="arCategory">
+            <option value="SYSTEM_SCOPE">SYSTEM_SCOPE</option>
+            <option value="CODE_REFERENCE">CODE_REFERENCE</option>
+            <option value="OCCUPANCY_CONTEXT">OCCUPANCY_CONTEXT</option>
+            <option value="PERFORMANCE_INPUT">PERFORMANCE_INPUT</option>
+            <option value="MISSING_INPUT">MISSING_INPUT</option>
+            <option value="CONFLICT">CONFLICT</option>
+          </select>
+        </label>
+        <label><span>Title *</span><input type="text" id="arTitle" required /></label>
+        <label><span>Statement *</span><textarea id="arStatement" rows="3" required></textarea></label>
+        <label><span>Proposed Value / Basis</span><input type="text" id="arValue" /></label>
+        <label><span>Uncertainty Note</span><input type="text" id="arUncertainty" /></label>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline" data-close="modalAddReq">Cancel</button>
+          <button type="submit" class="btn btn-primary">Add Requirement</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: ENGINEER 2-FACTOR SIGN-OFF -->
+  <div class="modal-backdrop hidden" id="modalEngineerSignoff">
+    <div class="modal">
+      <div class="modal-header">
+        <h3>Named Engineer 2-Factor Approval &amp; CAD Stamp</h3>
+        <button class="btn-icon" data-close="modalEngineerSignoff">&times;</button>
+      </div>
+      <form id="engineerSignoffForm" class="stack-form">
+        <label><span>Licensed Fire Engineer Name *</span><input type="text" id="esName" required placeholder="e.g., Dr. Sarah Chen, CPEng" /></label>
+        <label><span>2FA Verification PIN / License ID *</span><input type="password" id="esPin" required placeholder="e.g., NER-44821" /></label>
+        <label><span>Engineering Review Notes *</span><textarea id="esNotes" rows="2" required>Verified grid spacing, hydraulic pressure >= 0.48 bar, and clean agent suppression zones.</textarea></label>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline" data-close="modalEngineerSignoff">Cancel</button>
+          <button type="submit" class="btn btn-ok">Approve &amp; Stamp Drawing</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div id="toastContainer" class="toast-container"></div>
+  <script src="/static/app.js"></script>
+</body>
+</html>

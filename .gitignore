@@ -1,0 +1,16 @@
+# Python & local runtime state
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+.env
+data/
+*.db
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+
+# Exceeds GitHub 100 MB single-file push limit (pre-computed output is in docs/demo_data.json)
+deliverables/source_xrefs/OAB-25A09_Fire_Existing_Architectural_Source.dxf
