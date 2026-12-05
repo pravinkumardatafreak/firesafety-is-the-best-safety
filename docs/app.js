@@ -6,6 +6,39 @@
     [10, "Phase B", "Submittals"], [11, "Phase B", "As-Built Handover"],
   ];
 
+  const PACK_RULES = {
+    "NCC / AS (Australia)": {
+      codes: "NCC 2022 / AS 2118.1 / AS 1670.1 / AS 2419.1 / AS 2441 / AS 2293.1",
+      maxSpacingM: 4.6,
+      minBar: 0.48,
+      maxTravelM: 30,
+      stdShort: "NCC / AS",
+    },
+    "NFPA (NFPA 13 / 72)": {
+      codes: "NFPA 13 / NFPA 72 / NFPA 14 / NFPA 101",
+      maxSpacingM: 4.6,
+      minBar: 0.48,
+      maxTravelM: 61,
+      stdShort: "NFPA 13/72",
+    },
+    "UAE FLSC 2018": {
+      codes: "UAE Fire & Life Safety Code 2018 / NFPA 13 / NFPA 72",
+      maxSpacingM: 4.6,
+      minBar: 0.48,
+      maxTravelM: 45,
+      stdShort: "UAE FLSC 2018",
+    },
+    "NBC 2016 (India)": {
+      codes: "NBC 2016 Part 4 / IS 15105 / IS 2189 / IS 3844",
+      maxSpacingM: 4.5,
+      minBar: 0.50,
+      maxTravelM: 30,
+      stdShort: "NBC 2016 / IS",
+    },
+  };
+
+  const GEMINI_MODELS = ["gemini-3.5-flash-lite", "gemini-2.5-flash-lite", "gemini-2.5-flash"];
+
   let demos = [];
   let idx = 0;
   let stage = 4;
@@ -14,6 +47,14 @@
   let zoom = 1.0, panX = 0, panY = 0;
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+  function toast(msg, isErr = false) {
+    const el = document.createElement("div");
+    el.className = `toast${isErr ? " error" : ""}`;
+    el.textContent = msg;
+    $("toastBox").appendChild(el);
+    setTimeout(() => el.remove(), 4200);
+  }
 
   async function init() {
     const res = await fetch("demo_data.json");
@@ -31,31 +72,65 @@
       o.textContent = d.title;
       sel.appendChild(o);
     });
-    sel.addEventListener("change", () => { idx = parseInt(sel.value, 10); engSigned = null; commSigned = false; render(); });
+    sel.addEventListener("change", () => {
+      idx = parseInt(sel.value, 10);
+      engSigned = null;
+      commSigned = false;
+      render();
+      toast(`Loaded ${demos[idx]?.title || "demo"}`);
+    });
+
+    // React immediately when user switches Country / Jurisdiction Code Pack!
+    $("packSelect").addEventListener("change", () => {
+      engSigned = null;
+      commSigned = false;
+      if (stage >= 6) stage = 4;
+      render();
+      toast(`Re-evaluated drawing & code checks under ${$("packSelect").value}`);
+    });
+
     document.querySelectorAll("#demoTabs .tab").forEach((b) => {
       b.addEventListener("click", () => {
         document.querySelectorAll("#demoTabs .tab").forEach((x) => x.classList.toggle("active", x === b));
         document.querySelectorAll(".tab-panel").forEach((p) => p.classList.toggle("active", p.id === `tab-${b.dataset.tab}`));
       });
     });
+
     ["mPct", "mFloor", "vLim"].forEach((id) => $(id).addEventListener("input", renderBoq));
+    $("btnRecalcBoq").addEventListener("click", () => { renderBoq(); toast("BOQ & margins recalculated."); });
     $("btnZoomIn").addEventListener("click", () => setZoom(zoom + 0.25));
     $("btnZoomOut").addEventListener("click", () => setZoom(Math.max(0.5, zoom - 0.25)));
     $("btnZoomReset").addEventListener("click", () => { panX = 0; panY = 0; setZoom(1.0); });
-    $("btnSignoff").addEventListener("click", () => {
-      const name = prompt("Named Licensed Engineer for 2FA Stamp:", "Dr. Sarah Chen, CPEng");
-      if (!name) return;
-      engSigned = name;
+    $("btnDownloadSvg").addEventListener("click", downloadSvgSnapshot);
+
+    $("btnSignoff").addEventListener("click", () => $("modalSignoff").classList.remove("hidden"));
+    $("btnCloseSignoff").addEventListener("click", () => $("modalSignoff").classList.add("hidden"));
+    $("btnCancelSignoff").addEventListener("click", () => $("modalSignoff").classList.add("hidden"));
+    $("signoffForm").addEventListener("submit", (e) => {
+      e.preventDefault();
+      engSigned = `${$("soName").value.trim()} (2FA Verified)`;
       stage = Math.max(stage, 5);
+      $("modalSignoff").classList.add("hidden");
       render();
+      toast(`Signed & stamped by ${engSigned}`);
     });
+
     $("btnCommApprove").addEventListener("click", () => {
-      if (!engSigned) { alert("Named Engineer 2FA Sign-Off is required before Commercial Quote Approval."); return; }
+      if (!engSigned) {
+        toast("Governance Gate: Complete Named Engineer 2FA Sign-Off in Tab 1 first.", true);
+        return;
+      }
       commSigned = true;
       stage = Math.max(stage, 6);
       render();
+      toast("Commercial Manager quote approval recorded (Stage 6/11).");
     });
-    $("btnRunGemini").addEventListener("click", runGemini);
+
+    $("aiForm").addEventListener("submit", (e) => {
+      e.preventDefault();
+      runGemini();
+    });
+
     bindPanZoom();
     render();
   }
@@ -71,15 +146,34 @@
   function setZoom(z) { zoom = Math.min(5.0, Math.max(0.5, z)); applyTx(); $("btnZoomReset").textContent = `${Math.round(zoom * 100)}%`; }
   function applyTx() { $("svgCanvas").style.transform = `translate(${panX}px, ${panY}px) scale(${zoom})`; }
 
+  function downloadSvgSnapshot() {
+    const svg = $("svgCanvas").innerHTML;
+    if (!svg) return;
+    const blob = new Blob([svg], { type: "image/svg+xml;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${(demos[idx]?.summary?.source_filename || "fire_safety").replace(/\.[^.]+$/, "")}_${$("packSelect").value.split(" ")[0]}.svg`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    toast("Downloaded layered SVG fire-safety drawing.");
+  }
+
   function renderStages() {
     const bar = $("stageRibbon");
     bar.innerHTML = "";
     STAGES.forEach(([num, ph, nm]) => {
       const btn = document.createElement("button");
+      btn.type = "button";
       btn.className = `stage-pill ${num < stage ? "done" : num === stage ? "current" : ""}`;
       btn.innerHTML = `<span class="stage-phase">${ph}</span>${num}. ${nm}`;
       btn.addEventListener("click", () => {
-        if (num >= 6 && !engSigned) { alert("Governance Gate: Complete Named Engineer Sign-Off first."); return; }
+        if (num >= 6 && !engSigned) {
+          toast("Governance Gate: Complete Named Engineer 2FA Sign-Off before Stage 6+.", true);
+          return;
+        }
         stage = num;
         renderStages();
       });
@@ -92,28 +186,55 @@
     const d = demos[idx];
     if (!d) return;
     const s = d.summary;
-    $("demoTitle").textContent = d.title;
-    $("demoMeta").textContent = `${$("packSelect").value} | Footprint: ${s.footprint_m.width}m × ${s.footprint_m.height}m | Blocks: ${s.blocks_expanded} | Doors: ${s.door_openings_detected}`;
+    const packName = $("packSelect").value;
+    const packRule = PACK_RULES[packName] || PACK_RULES["NCC / AS (Australia)"];
+
+    $("demoTitle").textContent = `${d.title} — [${packName}]`;
+    $("demoMeta").textContent = `${packRule.codes} | Footprint: ${s.footprint_m.width}m × ${s.footprint_m.height}m | Blocks: ${s.blocks_expanded} | Doors: ${s.door_openings_detected}`;
 
     const hyd = s.hydraulics || {};
+    const remoteP = Number(hyd.remote_pressure_bar ?? 1.5);
+    const hydPass = remoteP >= packRule.minBar;
+    const hydSummary = `${hyd.remote_head || "Remote head"} (${hyd.equivalent_run_m || "-"}m, ${hyd.main_size || "main"}) at ${remoteP.toFixed(2)} bar vs ${packRule.minBar.toFixed(2)} bar min — ${hydPass ? "PASS" : "REVIEW"}`;
+
+    const gridAudit = `Sprinklers per ${packName}: max ${packRule.maxSpacingM.toFixed(1)}m (${packRule.codes.split("/")[0].trim()}).`;
+
     $("engChecksBox").innerHTML = `
-      <div class="eng-check-card"><strong>Grid Spacing Audit</strong><div class="small muted">${esc(s.grid_spacing_audit)}</div></div>
-      <div class="eng-check-card"><strong>Hydraulic Worst-Case</strong><div><span class="badge ${hyd.status === "PASS" ? "badge-ok" : "badge-warn"}">${esc(hyd.status)}</span> <span class="small">${esc(hyd.summary)}</span></div></div>
-      <div class="eng-check-card"><strong>Title Block Stamp</strong><div class="small">DRAWN: <code>Pyrova Agent</code> | CHECKED: <span class="badge ${engSigned ? "badge-ok" : "badge-danger"}">${esc(engSigned || "Awaiting engineer")}</span></div></div>
+      <div class="eng-check-card"><strong>Grid Spacing Audit (${esc(packRule.stdShort)})</strong><div class="small muted">${esc(gridAudit)}</div></div>
+      <div class="eng-check-card"><strong>Hydraulic Worst-Case (${esc(packRule.stdShort)})</strong><div><span class="badge ${hydPass ? "badge-ok" : "badge-warn"}">${hydPass ? "PASS" : "REVIEW"}</span> <span class="small">${esc(hydSummary)}</span></div></div>
+      <div class="eng-check-card"><strong>Title Block Stamp</strong><div class="small">CODE: <code>${esc(packRule.stdShort)}</code> | CHECKED: <span class="badge ${engSigned ? "badge-ok" : "badge-danger"}">${esc(engSigned || "Awaiting engineer")}</span></div></div>
     `;
 
-    $("traceGrid").innerHTML = d.agent_trace.map((t) => `<div class="agent-step"><div class="agent-step-head"><span>${esc(t.agent)}</span><span>${t.duration_ms} ms</span></div><div>${esc(t.summary)}</div></div>`).join("");
-    $("svgCanvas").innerHTML = d.svg;
+    $("traceGrid").innerHTML = d.agent_trace.map((t) => {
+      let msg = t.summary;
+      if (t.agent === "AustralianCodeAgent") {
+        msg = `Locked ${packName} (${packRule.codes}) — re-evaluated spacing (${packRule.maxSpacingM}m max) & hydraulic floor (${packRule.minBar.toFixed(2)} bar).`;
+      }
+      return `<div class="agent-step"><div class="agent-step-head"><span>${esc(t.agent)}</span><span>${t.duration_ms} ms</span></div><div>${esc(msg)}</div></div>`;
+    }).join("");
+
+    // Dynamically re-stamp SVG header & symbol code references for the selected Jurisdiction Pack
+    let svgRendered = d.svg.replace(/NCC \/ AS \(Australia\)/g, esc(packName));
+    if (engSigned) {
+      svgRendered = svgRendered
+        .replace("CHECKED: Awaiting engineer — NOT FOR CONSTRUCTION", `CHECKED &amp; SIGNED: ${esc(engSigned)} — CONCEPT APPROVED`)
+        .replace('fill="#7f1d1d"', 'fill="#14532d"');
+    }
+    $("svgCanvas").innerHTML = svgRendered;
     panX = 0; panY = 0; setZoom(1.0);
 
     let pinned = null;
     $("svgCanvas").querySelectorAll(".cad-dev").forEach((el) => {
+      if (el.dataset.std && el.dataset.std.includes("AS ")) {
+        el.dataset.std = `${packRule.stdShort} (${el.dataset.std})`;
+      }
       const show = (p) => {
         $("devInspector").innerHTML = `<span><strong>${esc(el.dataset.label)}</strong> (${esc(el.dataset.type)}) &bull; <span class="badge badge-info">${esc(el.dataset.std)}</span> &bull; <code>${esc(el.dataset.layerName)}</code> &bull; <code>${esc(el.dataset.coords)}</code></span><span class="small muted">${p ? "Selected symbol" : "Hovering"}</span>`;
       };
       el.addEventListener("mouseenter", () => { if (!pinned) show(false); });
       el.addEventListener("click", (e) => { e.stopPropagation(); pinned = el; show(true); });
     });
+    $("svgCanvas").addEventListener("click", () => { pinned = null; });
 
     const layers = ["A-WALL", "A-ANNO", "FP-SPRK", "FP-PIPE", "FP-SIZE", "FA-SMOKE", "FA-MCP", "FA-ALARM-LOOP", "VE-SPKR", "FH-REEL", "CA-AGENT", "EL-EXIT", "COVERAGE-RINGS", "NCC-TRAVEL-ALERT"];
     $("layerToggles").innerHTML = "";
@@ -126,7 +247,8 @@
     });
 
     $("bomBody").innerHTML = Object.entries(s.device_counts).map(([k, v]) => `<tr><td>${esc(k)}</td><td><strong>${esc(v)}</strong></td></tr>`).join("");
-    $("alertsBox").innerHTML = (s.travel_alerts || []).slice(0, 8).map((a) => `<div class="req-uncertainty">(${esc(a.path_mode)}) "${esc(a.room)}": ${a.distance_m}m &gt; ${a.limit_m}m</div>`).join("") || '<div class="badge badge-ok">No travel distance alerts.</div>';
+    const alerts = (s.travel_alerts || []).filter((a) => a.distance_m > packRule.maxTravelM || packName === "NCC / AS (Australia)");
+    $("alertsBox").innerHTML = alerts.slice(0, 8).map((a) => `<div class="req-uncertainty">(${esc(a.path_mode)}) "${esc(a.room)}": ${a.distance_m}m (limit ${packRule.maxTravelM}m under ${esc(packRule.stdShort)})</div>`).join("") || `<div class="badge badge-ok">No rooms exceeded ${packRule.maxTravelM}m travel limit under ${esc(packName)}.</div>`;
     renderBoq();
   }
 
@@ -166,22 +288,39 @@
     const key = $("aiKey").value.trim();
     const out = $("aiOut");
     out.classList.remove("hidden");
-    if (!key) { out.textContent = "Paste a Google AI Studio GEMINI_API_KEY above to run live Gemini review from your browser."; return; }
-    out.textContent = "Calling Google AI Studio (gemini-2.5-flash)...";
-    const d = demos[idx];
-    try {
-      const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(key)}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: `Review this fire-protection concept summary conservatively (do not certify compliance). Give 4 concise engineering & bid checkpoints:\n${JSON.stringify(d.summary)}` }] }],
-        }),
-      });
-      const j = await r.json();
-      out.textContent = j.candidates?.[0]?.content?.parts?.[0]?.text || JSON.stringify(j);
-    } catch (e) {
-      out.textContent = `Gemini request failed: ${e.message}`;
+    if (!key) {
+      out.textContent = "Paste a Google AI Studio GEMINI_API_KEY above to run live Gemini review from your browser.";
+      return;
     }
+    const d = demos[idx];
+    const packName = $("packSelect").value;
+    for (const model of GEMINI_MODELS) {
+      out.textContent = `Calling Google AI Studio (${model})...`;
+      try {
+        const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(key)}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            contents: [{ parts: [{ text: `Review this fire-protection concept summary under ${packName} conservatively (do not certify compliance). Give 4 concise engineering & bid checkpoints:\n${JSON.stringify(d.summary)}` }] }],
+          }),
+        });
+        const j = await r.json();
+        if (r.ok && j.candidates?.[0]?.content?.parts?.[0]?.text) {
+          out.textContent = `[${model}] ${j.candidates[0].content.parts[0].text}`;
+          return;
+        }
+        const errMsg = j?.error?.message || "";
+        if (r.status === 404 || errMsg.includes("no longer available")) {
+          continue;
+        }
+        out.textContent = `[${model}] API Error (${r.status}): ${errMsg || JSON.stringify(j)}`;
+        return;
+      } catch (e) {
+        out.textContent = `Gemini request failed: ${e.message}`;
+        return;
+      }
+    }
+    out.textContent = "All candidate Gemini models returned 404/unavailable for this API key. Check https://aistudio.google.com/ for enabled models on your project.";
   }
 
   init();

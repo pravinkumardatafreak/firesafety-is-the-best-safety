@@ -282,10 +282,10 @@
                 <button class="btn btn-outline btn-sm" id="btnShowAddReq">+ Add Manual Requirement</button>
               </div>
             </div>
-            <div class="ai-copilot-bar">
-              <input type="password" id="geminiKeyInput" placeholder="Optional Google AI Studio GEMINI_API_KEY (for AI review)" />
-              <button type="button" class="btn btn-accent btn-sm" id="btnRunAiReview">Run Google AI Studio Review</button>
-            </div>
+            <form id="aiReviewForm" class="ai-copilot-bar">
+              <input type="password" id="geminiKeyInput" autocomplete="off" placeholder="Optional Google AI Studio GEMINI_API_KEY (for AI review)" />
+              <button type="submit" class="btn btn-accent btn-sm" id="btnRunAiReview">Run Google AI Studio Review</button>
+            </form>
             <div id="aiReviewResult" class="req-uncertainty hidden" style="margin-bottom:10px;"></div>
             <div class="filter-pills" id="reqFilterPills"></div>
             <div id="requirementsList" class="req-list"></div>

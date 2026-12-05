@@ -426,6 +426,18 @@
       $(`btnExport${fmt}`).addEventListener("click", () => exportPack(fmt.toLowerCase()));
     });
 
+    $("cadJurisdictionPack").addEventListener("change", async () => {
+      const jp = $("cadJurisdictionPack").value;
+      const packInfo = (state.meta.jurisdiction_packs || {})[jp];
+      if (packInfo && $("cadHazardClass").value === "LH") {
+        $("cadSprinklerSpacing").value = packInfo.lh_design_spacing_m;
+      }
+      $("cadStudioFeedback").textContent = `Switched code pack to ${jp}.`;
+      if (state.currentProjectId && !$("cadDraftResultCard").classList.contains("hidden")) {
+        await runCadAgents({ preventDefault: () => {} });
+      }
+    });
+
     $("cadNccClass").addEventListener("change", () => {
       const info = (state.meta.ncc_classes || {})[$("cadNccClass").value];
       if (!info) return;
@@ -457,7 +469,10 @@
     $("engineerSignoffForm").addEventListener("submit", submitEngineerSignoff);
     $("btnRecalcBoq").addEventListener("click", loadEstimatorBoq);
     $("btnCommercialApprove").addEventListener("click", approveCommercialQuote);
-    $("btnRunAiReview").addEventListener("click", runAiStudioReview);
+    $("aiReviewForm").addEventListener("submit", (e) => {
+      e.preventDefault();
+      runAiStudioReview();
+    });
   }
 
   function activateTab(tabName) {

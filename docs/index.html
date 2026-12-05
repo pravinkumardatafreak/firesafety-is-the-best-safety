@@ -28,10 +28,10 @@
       <label class="ctrl">
         <span>Jurisdiction Pack</span>
         <select id="packSelect">
-          <option>NCC / AS (Australia)</option>
-          <option>NFPA (NFPA 13 / 72)</option>
-          <option>UAE FLSC 2018</option>
-          <option>NBC 2016 (India)</option>
+          <option value="NCC / AS (Australia)">NCC / AS (Australia)</option>
+          <option value="NFPA (NFPA 13 / 72)">NFPA (NFPA 13 / 72)</option>
+          <option value="UAE FLSC 2018">UAE FLSC 2018</option>
+          <option value="NBC 2016 (India)">NBC 2016 (India)</option>
         </select>
       </label>
     </div>
@@ -41,9 +41,9 @@
     <div class="stage-ribbon" id="stageRibbon"></div>
 
     <nav class="tabs" id="demoTabs">
-      <button class="tab active" data-tab="engineer">1. Design Engineer CAD View</button>
-      <button class="tab" data-tab="estimator">2. Estimator Auto-BOQ &amp; Commercial</button>
-      <button class="tab" data-tab="audit">3. Bid &amp; Spec Audit + Google AI Studio</button>
+      <button type="button" class="tab active" data-tab="engineer">1. Design Engineer CAD View</button>
+      <button type="button" class="tab" data-tab="estimator">2. Estimator Auto-BOQ &amp; Commercial</button>
+      <button type="button" class="tab" data-tab="audit">3. Bid &amp; Spec Audit + Google AI Studio</button>
     </nav>
 
     <section class="tab-panel active" id="tab-engineer">
@@ -54,10 +54,11 @@
             <div class="muted small" id="demoMeta"></div>
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;">
-            <button class="btn btn-outline btn-sm" id="btnZoomOut">-</button>
-            <button class="btn btn-outline btn-sm" id="btnZoomReset">100%</button>
-            <button class="btn btn-outline btn-sm" id="btnZoomIn">+</button>
-            <button class="btn btn-ok btn-sm" id="btnSignoff">Engineer 2FA Approve &amp; Stamp</button>
+            <button type="button" class="btn btn-outline btn-sm" id="btnZoomOut">-</button>
+            <button type="button" class="btn btn-outline btn-sm" id="btnZoomReset">100%</button>
+            <button type="button" class="btn btn-outline btn-sm" id="btnZoomIn">+</button>
+            <button type="button" class="btn btn-outline btn-sm" id="btnDownloadSvg">Download SVG</button>
+            <button type="button" class="btn btn-ok btn-sm" id="btnSignoff">Engineer 2FA Approve &amp; Stamp</button>
           </div>
         </div>
 
@@ -100,6 +101,7 @@
           <label class="small">Target Margin % <input type="number" id="mPct" value="22" min="0" max="75" step="0.5" style="width:75px;" /></label>
           <label class="small">Margin Floor % <input type="number" id="mFloor" value="18" min="0" max="60" step="0.5" style="width:75px;" /></label>
           <label class="small">Value Limit ($) <input type="number" id="vLim" value="150000" min="1000" step="5000" style="width:100px;" /></label>
+          <button type="button" class="btn btn-outline btn-sm" id="btnRecalcBoq">Recalculate BOQ</button>
         </div>
         <div class="kpi-grid" id="boqKpis"></div>
         <div class="table-wrap">
@@ -115,7 +117,7 @@
           <span class="badge" id="commBadge">PENDING</span>
         </div>
         <div id="commGuardrails" class="stack-form" style="margin-bottom:10px;"></div>
-        <button class="btn btn-primary" id="btnCommApprove">Commercial Manager: Approve Quote</button>
+        <button type="button" class="btn btn-primary" id="btnCommApprove">Commercial Manager: Approve Quote</button>
       </div>
     </section>
 
@@ -128,10 +130,10 @@
           </div>
           <span class="badge badge-info">100% Sample Clauses Audited</span>
         </div>
-        <div class="ai-copilot-bar">
-          <input type="password" id="aiKey" placeholder="Paste Google AI Studio GEMINI_API_KEY (client-side only)" />
-          <button class="btn btn-accent btn-sm" id="btnRunGemini">Run Gemini Engineering Review</button>
-        </div>
+        <form id="aiForm" class="ai-copilot-bar">
+          <input type="password" id="aiKey" autocomplete="off" placeholder="Paste Google AI Studio GEMINI_API_KEY (client-side only)" />
+          <button type="submit" class="btn btn-accent btn-sm" id="btnRunGemini">Run Gemini Engineering Review</button>
+        </form>
         <div id="aiOut" class="req-uncertainty hidden" style="margin-bottom:12px;"></div>
         <div class="req-card" style="margin-bottom:12px;">
           <span class="badge badge-danger">CONFLICTING</span>
@@ -148,6 +150,27 @@
       </div>
     </section>
   </main>
+
+  <!-- MODAL: ENGINEER 2FA SIGN-OFF -->
+  <div class="modal-backdrop hidden" id="modalSignoff">
+    <div class="modal">
+      <div class="modal-header">
+        <h3>Named Engineer 2-Factor Approval &amp; CAD Stamp</h3>
+        <button type="button" class="btn-icon" id="btnCloseSignoff">&times;</button>
+      </div>
+      <form id="signoffForm" class="stack-form">
+        <label><span>Licensed Fire Engineer Name *</span><input type="text" id="soName" required value="Dr. Sarah Chen, CPEng" /></label>
+        <label><span>2FA PIN / License Number *</span><input type="password" id="soPin" autocomplete="off" required value="NER-44821" /></label>
+        <label><span>Engineering Review Notes *</span><textarea id="soNotes" rows="2" required>Verified grid spacing, hydraulic pressure, and clean-agent / egress layers.</textarea></label>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline" id="btnCancelSignoff">Cancel</button>
+          <button type="submit" class="btn btn-ok">Approve &amp; Stamp Drawing</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div id="toastBox" class="toast-container"></div>
   <script src="app.js"></script>
 </body>
 </html>
