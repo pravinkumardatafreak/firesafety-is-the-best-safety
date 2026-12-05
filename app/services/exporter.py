@@ -4,6 +4,7 @@ import csv
 import io
 import json
 from datetime import datetime, timezone
+from xml.sax.saxutils import escape as _xml_escape
 
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
@@ -21,9 +22,15 @@ from app.models import (
     DocumentRevision,
     EvidenceItem,
     ExtractionRun,
+    GeneratedDrawing,
     Project,
     Requirement,
 )
+from app.services.boq_commercial import build_estimator_boq
+
+
+def _esc(val: object) -> str:
+    return _xml_escape(str(val or ""))
 
 
 def _resolve_citations(
@@ -72,6 +79,9 @@ def build_handoff_payload(db: Session, project: Project) -> dict:
     ).all()
     audits = db.scalars(
         select(AuditEvent).where(AuditEvent.project_id == project.id).order_by(AuditEvent.created_at.desc()).limit(50)
+    ).all()
+    drawings = db.scalars(
+        select(GeneratedDrawing).where(GeneratedDrawing.project_id == project.id).order_by(GeneratedDrawing.created_at.desc())
     ).all()
 
     rev_map = {r.id: r for r in revisions}
@@ -164,6 +174,12 @@ def build_handoff_payload(db: Session, project: Project) -> dict:
             "building_use_classification": project.building_use_classification,
             "applicable_code_edition": project.applicable_code_edition,
             "fire_strategy_status": project.fire_strategy_status,
+            "stage_number": project.stage_number,
+            "jurisdiction_pack": project.jurisdiction_pack,
+            "engineer_approved_by": project.engineer_approved_by,
+            "engineer_approved_at": project.engineer_approved_at.isoformat() if project.engineer_approved_at else None,
+            "commercial_approved_by": project.commercial_approved_by,
+            "commercial_approved_at": project.commercial_approved_at.isoformat() if project.commercial_approved_at else None,
         },
         "readiness_summary": {
             "total_documents": len(docs),
@@ -177,6 +193,24 @@ def build_handoff_payload(db: Session, project: Project) -> dict:
         "document_register": doc_register,
         "requirements_matrix": req_rows,
         "clarifications_log": clar_rows,
+        "generated_drawings": [
+            {
+                "id": dr.id,
+                "source_filename": dr.source_filename,
+                "ncc_class": dr.ncc_class,
+                "hazard_class": dr.hazard_class,
+                "engineer_signed_by": dr.engineer_signed_by,
+                "engineer_signed_at": dr.engineer_signed_at.isoformat() if dr.engineer_signed_at else None,
+                "signoff_notes": dr.signoff_notes,
+                "summary": json.loads(dr.summary_json or "{}"),
+            }
+            for dr in drawings
+        ],
+        "latest_estimator_boq": (
+            build_estimator_boq(json.loads(drawings[0].summary_json or "{}").get("device_counts", {}))
+            if drawings
+            else None
+        ),
         "recent_audit_events": [
             {
                 "id": a.id,
@@ -274,21 +308,24 @@ def render_handoff_pdf(payload: dict) -> bytes:
     story = [
         Paragraph("Pyrova Project Readiness Copilot — Controlled Handoff Review Pack", title_style),
         Paragraph(
-            f"Project: <b>{p['name']}</b> | Client: {p['client_name']} | Owner: {p['owner']} | "
-            f"Generated: {payload['generated_at'][:19]}Z",
+            f"Project: <b>{_esc(p['name'])}</b> | Client: {_esc(p['client_name'])} | Owner: {_esc(p['owner'])} | "
+            f"Stage: {p.get('stage_number', 1)}/11 | Jurisdiction: {_esc(p.get('jurisdiction_pack', '-'))} | "
+            f"Generated: {_esc(payload['generated_at'][:19])}Z",
             sub_style,
         ),
-        Paragraph(f"<b>SCOPE & SAFETY NOTICE:</b> {payload['scope_notice']}", warn_style),
-        Paragraph("1. Project Context & Verification Status", h2_style),
+        Paragraph(f"<b>SCOPE &amp; SAFETY NOTICE:</b> {_esc(payload['scope_notice'])}", warn_style),
+        Paragraph("1. Project Context &amp; Governance Sign-Off Status", h2_style),
     ]
 
     ctx_data = [
         ["Field", "Value", "Verification"],
-        ["Country / Jurisdiction", p["country_jurisdiction"], "VERIFIED" if p["context_verified"] else "UNVERIFIED"],
-        ["State / Territory", p["state_territory"], "VERIFIED" if p["context_verified"] else "UNVERIFIED"],
-        ["Building Use / Classification", p["building_use_classification"], "VERIFIED" if p["context_verified"] else "UNVERIFIED"],
-        ["Applicable Code Edition", p["applicable_code_edition"], "VERIFIED" if p["context_verified"] else "UNVERIFIED"],
-        ["Approved Fire Strategy Status", p["fire_strategy_status"], p["context_verified_by"] or "Pending human sign-off"],
+        ["Country / Jurisdiction", _esc(p["country_jurisdiction"]), "VERIFIED" if p["context_verified"] else "UNVERIFIED"],
+        ["State / Territory", _esc(p["state_territory"]), "VERIFIED" if p["context_verified"] else "UNVERIFIED"],
+        ["Building Use / Classification", _esc(p["building_use_classification"]), "VERIFIED" if p["context_verified"] else "UNVERIFIED"],
+        ["Applicable Code Edition", _esc(p["applicable_code_edition"]), "VERIFIED" if p["context_verified"] else "UNVERIFIED"],
+        ["Approved Fire Strategy Status", _esc(p["fire_strategy_status"]), _esc(p["context_verified_by"] or "Pending human sign-off")],
+        ["Engineer CAD Sign-Off", _esc(p.get("engineer_approved_by") or "Pending"), _esc((p.get("engineer_approved_at") or "-")[:19])],
+        ["Commercial Manager Approval", _esc(p.get("commercial_approved_by") or "Pending"), _esc((p.get("commercial_approved_at") or "-")[:19])],
     ]
     ctx_table = Table(ctx_data, colWidths=[52 * mm, 82 * mm, 46 * mm])
     ctx_table.setStyle(
@@ -319,11 +356,11 @@ def render_handoff_pdf(payload: dict) -> bytes:
     doc_rows = [["File", "Rev", "Current", "Extraction", "SHA-256 (prefix)"]]
     for d in payload["document_register"]:
         doc_rows.append([
-            Paragraph(d["filename"], cell_style),
-            d["revision_label"],
+            Paragraph(_esc(d["filename"]), cell_style),
+            _esc(d["revision_label"]),
             "Yes" if d["is_current"] else "SUPERSEDED",
-            f"{d['extraction_status']} ({d['evidence_count']} items)",
-            d["sha256_checksum"][:16],
+            f"{_esc(d['extraction_status'])} ({d['evidence_count']} items)",
+            _esc(d["sha256_checksum"][:16]),
         ])
     if len(doc_rows) == 1:
         doc_rows.append(["No documents uploaded", "-", "-", "-", "-"])
@@ -341,15 +378,15 @@ def render_handoff_pdf(payload: dict) -> bytes:
     )
     story.append(doc_table)
 
-    story.append(Paragraph("3. Evidence-Linked Requirements & Gaps", h2_style))
+    story.append(Paragraph("3. Evidence-Linked Requirements &amp; Gaps", h2_style))
     req_rows = [["Category / Status", "Title & Statement", "Source Evidence", "Reviewer"]]
     for r in payload["requirements_matrix"]:
-        cites = "; ".join(f"{c['filename']} ({c['revision']}) @ {c['location']}" for c in r["citations"][:3])
+        cites = "; ".join(f"{_esc(c['filename'])} ({_esc(c['revision'])}) @ {_esc(c['location'])}" for c in r["citations"][:3])
         req_rows.append([
-            Paragraph(f"<b>{r['category']}</b><br/>{r['status']}", cell_style),
-            Paragraph(f"<b>{r['title']}</b><br/>{r['statement']}", cell_style),
+            Paragraph(f"<b>{_esc(r['category'])}</b><br/>{_esc(r['status'])}", cell_style),
+            Paragraph(f"<b>{_esc(r['title'])}</b><br/>{_esc(r['statement'])}", cell_style),
             Paragraph(cites or "<i>No source evidence (gap item)</i>", cell_style),
-            Paragraph(f"{r['reviewer'] or 'Unreviewed'}<br/>{r['decision_rationale'][:80]}", cell_style),
+            Paragraph(f"{_esc(r['reviewer'] or 'Unreviewed')}<br/>{_esc((r['decision_rationale'] or '')[:80])}", cell_style),
         ])
     if len(req_rows) == 1:
         req_rows.append(["-", "No requirements recorded", "-", "-"])
@@ -367,14 +404,14 @@ def render_handoff_pdf(payload: dict) -> bytes:
     )
     story.append(req_table)
 
-    story.append(Paragraph("4. Clarifications & Decision Log", h2_style))
+    story.append(Paragraph("4. Clarifications &amp; Decision Log", h2_style))
     clr_rows = [["Status", "Question", "Owner / Due", "Response & Decision"]]
     for c in payload["clarifications_log"]:
         clr_rows.append([
-            Paragraph(c["status"], cell_style),
-            Paragraph(c["question"], cell_style),
-            Paragraph(f"{c['owner']}<br/>{c['due_date'] or 'No due date'}", cell_style),
-            Paragraph(f"{c['response_text'] or 'Pending'}<br/><i>{c['decision_summary']}</i>", cell_style),
+            Paragraph(_esc(c["status"]), cell_style),
+            Paragraph(_esc(c["question"]), cell_style),
+            Paragraph(f"{_esc(c['owner'])}<br/>{_esc(c['due_date'] or 'No due date')}", cell_style),
+            Paragraph(f"{_esc(c['response_text'] or 'Pending')}<br/><i>{_esc(c['decision_summary'])}</i>", cell_style),
         ])
     if len(clr_rows) == 1:
         clr_rows.append(["-", "No clarifications logged", "-", "-"])
@@ -390,6 +427,42 @@ def render_handoff_pdf(payload: dict) -> bytes:
         )
     )
     story.append(clr_table)
+
+    story.append(Paragraph("5. Concept CAD Drafts &amp; Commercial Summary", h2_style))
+    dr_rows = [["Source File", "Class / Hazard", "Total Devices", "Engineer Sign-Off"]]
+    for dr in payload.get("generated_drawings") or []:
+        dr_rows.append([
+            Paragraph(_esc(dr["source_filename"]), cell_style),
+            Paragraph(f"{_esc(dr['ncc_class'])} ({_esc(dr['hazard_class'])})", cell_style),
+            str(dr["summary"].get("total_devices", 0)),
+            Paragraph(_esc(dr.get("engineer_signed_by") or "Awaiting engineer"), cell_style),
+        ])
+    if len(dr_rows) == 1:
+        dr_rows.append(["-", "No CAD concept drafts generated", "-", "-"])
+    dr_table = Table(dr_rows, colWidths=[60 * mm, 52 * mm, 24 * mm, 44 * mm])
+    dr_table.setStyle(
+        TableStyle(
+            [
+                ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#1e293b")),
+                ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+                ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#cbd5e1")),
+                ("VALIGN", (0, 0), (-1, -1), "TOP"),
+            ]
+        )
+    )
+    story.append(dr_table)
+    boq = payload.get("latest_estimator_boq")
+    if boq and boq.get("summary"):
+        bs = boq["summary"]
+        cost_str = f"{bs['total_cost']:,.2f}"
+        bid_str = f"{bs['total_bid']:,.2f}"
+        story.append(
+            Paragraph(
+                f"Latest Concept BOQ: {bs['line_count']} line(s), Cost ${_esc(cost_str)}, "
+                f"Bid ${_esc(bid_str)} (Margin {_esc(bs['margin_pct'])}%).",
+                sub_style,
+            )
+        )
 
     doc.build(story)
     return buf.getvalue()

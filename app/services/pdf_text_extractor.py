@@ -92,8 +92,6 @@ def extract_pdf_file(path: Path) -> TextExtractionResult:
 
         if page_count == 0:
             status = "FAILED"
-        elif len(needs_ocr_pages) == page_count:
-            status = "PARTIAL"
         elif needs_ocr_pages:
             status = "PARTIAL"
         else:
@@ -103,6 +101,7 @@ def extract_pdf_file(path: Path) -> TextExtractionResult:
         metadata = {
             "page_count": page_count,
             "needs_ocr_pages": needs_ocr_pages,
+            "all_pages_need_ocr": page_count > 0 and len(needs_ocr_pages) == page_count,
             "pdf_title": str(raw_meta.get("/Title", "")) if raw_meta else "",
             "pdf_author": str(raw_meta.get("/Author", "")) if raw_meta else "",
         }

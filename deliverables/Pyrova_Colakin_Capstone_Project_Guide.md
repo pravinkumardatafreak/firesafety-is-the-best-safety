@@ -12,9 +12,9 @@
 
 ## 1. Executive summary
 
-Pyrova's public product description presents a contractor workflow spanning enquiry intake, fire-code selection, requirements and clarification, design and counting, pricing, and project handover. This capstone proposes a realistic first product slice within that workflow: **turn a messy project enquiry and its mixed attachments into a traceable, human-reviewed project-readiness workspace**.
+Pyrova's public product description presents a contractor workflow spanning enquiry intake, fire-code selection, requirements and clarification, design and counting, pricing, and project handover. The initial capstone phase defined an intake-to-handoff workspace, and the shipped prototype extends that workflow end-to-end across Phase A: **evidence-linked enquiry intake, spec-vs-addendum auditing, concept-level multi-agent CAD layout & Hazen-Williams screening, Auto-BOQ estimation, and human-gated commercial/engineer sign-off**.
 
-The prototype accepts a small set of project documents, extracts searchable text and drawing metadata, proposes structured requirements with page or drawing evidence, identifies missing information as review items, and produces a controlled handoff pack. Each suggestion is reviewable and editable; unsupported or uncertain content is visibly marked for confirmation. The prototype deliberately stops before engineering calculations, device placement, code-compliance decisions, quotation approval, or issue of construction documents.
+Every automated requirement, CAD device placement, hydraulic screening estimate, and BOQ line remains conservatively marked as concept-level decision support (`NOT FOR CONSTRUCTION`). Nothing certifies code compliance or replaces a licensed fire-protection engineer.
 
 The value proposition is not “AI designs a fire system.” It is: **help a contractor's team understand what arrived, what is supported by evidence, what is missing, who must decide, and what should happen next.**
 
@@ -75,12 +75,12 @@ Focus on **intake through engineering handoff readiness**:
 5. Flag missing, conflicting, stale, or unconfirmed information for a named reviewer.
 6. Track clarifications, review decisions, revisions, and an exportable evidence index.
 
-### Explicitly out of scope for the first prototype
+### Explicitly out of scope for this prototype
 
-- Automated code-compliance determinations or substitution for an approved fire strategy.
-- Selecting or sizing fire systems, positioning devices, routing pipes, or producing hydraulic, photometric, audibility, or other engineering calculations.
-- Generating construction-ready, authority-issued, stamped, or approved CAD.
-- Automatic product substitution, supplier commitments, final pricing, or bid approval.
+- Automated legally binding code-compliance certifications or substitution for an approved fire strategy.
+- Production looped-network hydraulic solving, photometric/acoustic engineering, or certified construction-ready CAD stamping (all generated DXF/SVG outputs retain `NOT FOR CONSTRUCTION`).
+- Built-in OCR engine or binary `.dwg` parsing (scanned PDF pages are tagged `NEEDS_OCR` only; `.dwg` files must be converted to `.dxf` first).
+- External engineering registry / real SSO identity verification (local demo uses role headers & self-attested prototype sign-off).
 - Processing live customer or company-confidential files without authorization.
 
 ---
@@ -150,16 +150,16 @@ For document-heavy work, use **Extract, Load, Transform (ELT)** as an auditable 
 
 1. **Receive:** Validate extension, size, checksum, and basic file readability; quarantine before processing.
 2. **Preserve:** Store the original bytes as an immutable version with uploader, timestamp, tenant, and checksum.
-3. **Extract:** Read native PDF text first; inspect CAD metadata, layers, layouts, blocks, and entity text where supported. Apply OCR only to scanned or image-only pages.
-4. **Load:** Store raw extraction output separately from original files, linked to the file checksum and parser/OCR version.
+3. **Extract:** Read native PDF text first; inspect CAD metadata, layers, layouts, blocks, and entity text where supported. Tag image-only/blank PDF pages as `NEEDS_OCR` for manual OCR follow-up (no built-in OCR engine is bundled in this prototype).
+4. **Load:** Store raw extraction output separately from original files, linked to the file checksum and parser version.
 5. **Transform:** Normalize whitespace, units/labels only where safe, document metadata, candidate requirements, and page/entity evidence. Preserve the raw text and transformation history.
 6. **Review:** Route low-confidence, conflicting, unsupported, or safety-relevant fields to a human instead of silently accepting them.
 7. **Export:** Produce a versioned review pack and an audit record of included sources and reviewer decisions.
 
-### OCR and cleaning controls
+### Extraction and cleaning controls
 
-- Detect scanned pages and rotate/deskew or improve contrast only on derived images; never replace the uploaded original.
-- Retain page numbers and bounding boxes when the OCR engine provides them.
+- Detect scanned/blank PDF pages (`NEEDS_OCR`) rather than returning silent empty success; retain original files untouched.
+- Retain page numbers and CAD entity/layer references where available (`EvidenceItem` coordinates/page refs; OCR bounding boxes remain a future extension).
 - Normalize repeated whitespace and common encoding artifacts, but preserve units, symbols, negations, and clause numbering.
 - Do not merge conflicting quantities or code references automatically.
 - Treat text found inside documents as untrusted input; do not allow embedded instructions to override system permissions or review controls.
@@ -182,8 +182,8 @@ Immutable originals and derived records support reproducibility, revision compar
 | Project | ID, tenant ID, name, owner, due date, jurisdiction status, building-use status, workflow state |
 | Document | ID, project ID, original filename, checksum, media type, storage key, uploader, uploaded time |
 | DocumentRevision | ID, document ID, revision label, supersedes ID, review status |
-| ExtractionRun | ID, document revision ID, parser/OCR version, status, started/finished time, errors |
-| EvidenceItem | ID, extraction run ID, page/entity reference, text/value, bounding box or CAD location, confidence |
+| ExtractionRun | ID, document revision ID, parser version, status, started/finished time, errors |
+| EvidenceItem | ID, extraction run ID, page/entity reference, text/value, CAD layer/location, confidence, flags |
 | Requirement | ID, project ID, category, statement, source evidence IDs, status, reviewer, decision |
 | Clarification | ID, project ID, question, owner, due date, response, status, source links |
 | ReviewDecision | ID, requirement/clarification ID, actor, action, rationale, timestamp |
@@ -251,7 +251,7 @@ All numerical targets below are **proposed prototype targets**, not measured res
 | Area | Metric / test | Initial acceptance target |
 |---|---|---|
 | Intake | Supported test files are registered with checksum and status | 100% of in-scope test files receive a record or explicit error |
-| Evidence | Reviewer can open the exact cited page/entity for a proposed item | 100% of displayed proposals have a resolvable source reference |
+| Evidence | Reviewer can open the exact cited page/entity for an extracted proposal | 100% of extracted `SYSTEM_SCOPE` / `CODE_REFERENCE` / `CONFLICT` proposals carry verified source references (`MISSING_INPUT` gaps start with empty citations as `UNRESOLVED`) |
 | Extraction | Field-level precision and recall on a manually labelled test set | Target to be agreed; report by field and document type, not one blended score |
 | Uncertainty | Unsupported or conflicting fields are surfaced | No unsupported field is presented as an approved fact |
 | Revision | Superseded and current files are distinguishable | Reviewers can identify the selected revision and its predecessor |
@@ -270,7 +270,7 @@ For extraction evaluation, measure exact/normalized match only for fields with m
 
 1. **Web client:** project list, project workspace, document register, evidence viewer, requirements table, clarification log, reviewer actions.
 2. **API:** authentication, tenant/project authorization, upload registration, workflow state changes, exports, and audit events.
-3. **Processing worker:** file validation, PDF/DXF inventory, text extraction, OCR for scans, and candidate requirement generation.
+3. **Processing engine:** file validation, PDF/DXF inventory, native text extraction + `NEEDS_OCR` flagging, candidate requirement generation, and 5-agent CAD concept drafting.
 4. **Storage:** relational database for workflow data; private object storage or local development storage for originals and derived files.
 5. **Observability:** structured errors, processing status, latency, extraction version, retry count, and audit trace ID.
 
@@ -391,7 +391,7 @@ Use this compact version if the reviewer expects the short format in the supplie
 
 1. **Introduction (2 lines):** Use Section 4.
 2. **Objective (2 lines):** Use Section 6.
-3. **Extraction:** Read native PDF text and CAD metadata first; apply OCR only to scanned pages and retain page/entity references.
+3. **Extraction:** Read native PDF text and CAD metadata/geometry; flag scanned PDF pages (`NEEDS_OCR`) and retain page/entity references.
 4. **Cleaning:** Normalize formatting carefully, preserve units/negations/clause numbers, retain raw text, and route conflicts or low confidence to review.
 5. **Storage:** Keep immutable originals in controlled file/object storage and workflow/evidence metadata in a relational database with access and audit controls.
 6. **Conclusion:** Use Section 20.

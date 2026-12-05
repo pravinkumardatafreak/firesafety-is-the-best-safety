@@ -19,12 +19,16 @@ _FIRE_KEYWORDS = (
     "egress",
     "travel",
     "pump",
-    "exit",
     "extinguish",
     "suppression",
     "ewis",
     "mvp-sheet",
-    "zone",
+    "fp-",
+    "fa-",
+    "ve-",
+    "fh-",
+    "ca-",
+    "el-",
 )
 
 _ROOM_KEYWORDS = ("room", "label", "text", "anno", "title", "door", "wall", "stair")
@@ -180,7 +184,7 @@ def _extract_streaming_large_dxf(path: Path) -> DxfExtractionResult:
             return
         entity_count += 1
         if in_entity in ("TEXT", "MTEXT") and len(items) < 2500:
-            raw = cur.get("1", "") + cur.get("3", "")
+            raw = cur.get("3", "") + cur.get("1", "")
             norm = _clean_mtext(raw) if in_entity == "MTEXT" else " ".join(raw.split())
             if norm:
                 layer = cur.get("8", "0")
@@ -292,8 +296,10 @@ def _extract_streaming_large_dxf(path: Path) -> DxfExtractionResult:
         "streaming_mode": True,
         "note": "Large DXF (>25 MB) scanned with streaming group-code extractor; geometry SVG omitted.",
     }
+    status = "SUCCEEDED" if (entity_count > 0 and (layers or all_items)) else "PARTIAL"
+    errors = [] if status == "SUCCEEDED" else ["Streaming DXF scan found 0 usable entities or layers."]
     return DxfExtractionResult(
-        status="SUCCEEDED",
+        status=status,
         parser_name="streaming-dxf-scanner",
         dxf_version=dxf_version,
         layouts=["Model"],
@@ -304,7 +310,7 @@ def _extract_streaming_large_dxf(path: Path) -> DxfExtractionResult:
         entity_count=entity_count,
         items=all_items,
         metadata=metadata,
-        errors=[],
+        errors=errors,
         preview_svg=None,
     )
 

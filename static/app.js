@@ -645,12 +645,25 @@
     });
   }
 
+  function sanitizeSvgMarkup(rawSvg) {
+    const doc = new DOMParser().parseFromString(String(rawSvg || ""), "image/svg+xml");
+    doc.querySelectorAll("script, foreignObject").forEach((n) => n.remove());
+    doc.querySelectorAll("*").forEach((el) => {
+      Array.from(el.attributes).forEach((attr) => {
+        if (/^on/i.test(attr.name) || (attr.name === "href" && /^\s*javascript:/i.test(attr.value))) {
+          el.removeAttribute(attr.name);
+        }
+      });
+    });
+    return doc.documentElement ? doc.documentElement.outerHTML : "";
+  }
+
   async function openDxfPreview(revId, filename) {
     try {
       const res = await api(`/api/projects/${state.currentProjectId}/revisions/${revId}/preview`);
       const svgText = await res.text();
       $("dxfPreviewTitle").textContent = `CAD Preview: ${filename}`;
-      $("dxfPreviewContainer").innerHTML = svgText;
+      $("dxfPreviewContainer").innerHTML = sanitizeSvgMarkup(svgText);
       $("dxfPreviewCard").classList.remove("hidden");
     } catch (err) {
       toast(err.message, true);
@@ -1134,7 +1147,7 @@
     // Fetch SVG
     const svgRes = await api(`/api/projects/${state.currentProjectId}/cad-drafts/${dr.id}/svg`);
     const svgText = await svgRes.text();
-    $("cadSvgCanvas").innerHTML = svgText;
+    $("cadSvgCanvas").innerHTML = sanitizeSvgMarkup(svgText);
     $("cadDeviceInspector").innerHTML = '<span>Tip: <strong>Scroll</strong> to zoom, <strong>drag</strong> to pan, and <strong>hover or click</strong> any fire-safety symbol to inspect its standard &amp; coordinates.</span>';
     state.cadPanX = 0;
     state.cadPanY = 0;
@@ -1152,7 +1165,8 @@
       { id: "FA-MCP", label: "FA-MCP (Call Pts)", color: "#f43f5e" },
       { id: "FA-ALARM-LOOP", label: "FA-ALARM-LOOP", color: "#eab308" },
       { id: "VE-SPKR", label: "VE-SPKR (Voice)", color: "#c084fc" },
-      { id: "FH-REEL", label: "FH-REEL (Hydrants/FHR)", color: "#ef4444" },
+      { id: "FH-HYD", label: "FH-HYD (Hydrants)", color: "#dc2626" },
+      { id: "FH-REEL", label: "FH-REEL (Hose Reels)", color: "#f97316" },
       { id: "CA-AGENT", label: "CA-AGENT (Clean Agent)", color: "#2dd4bf" },
       { id: "EL-EXIT", label: "EL-EXIT (Egress)", color: "#22c55e" },
       { id: "COVERAGE-RINGS", label: "Coverage Rings", color: "#f87171" },
@@ -1189,6 +1203,15 @@
     // Alerts & Rules
     const alertsBox = $("cadAlertsBox");
     alertsBox.innerHTML = "";
+    const eg = s.egress_check_stats || {};
+    if (eg.direct_fallback > 0 || s.travel_alerts_truncated || eg.fabricated_exits) {
+      const info = document.createElement("div");
+      info.className = "small muted";
+      info.textContent = `Egress screening: ${eg.wall_routed || 0} wall-routed, ${eg.direct_fallback || 0} direct-fallback` +
+        (s.travel_alerts_truncated ? ` | Showing top 25 of ${eg.total_alerts} alerts` : "") +
+        (eg.fabricated_exits ? " | Corner exits synthesized (no exit labels found)" : "");
+      alertsBox.appendChild(info);
+    }
     const alerts = s.travel_alerts || [];
     if (alerts.length === 0) {
       alertsBox.innerHTML += '<div class="badge badge-ok">No rooms exceeded nominal NCC travel threshold.</div>';
@@ -1369,7 +1392,7 @@
       await selectProject(state.currentProjectId);
       const dr = (state.workspace.generated_drawings || []).find((x) => x.id === state.activeDraftId);
       if (dr) await showCadDraftResult(dr);
-      toast("Named Engineer 2-Factor Sign-Off recorded and drawing stamped!");
+      toast("Prototype Engineer Sign-Off recorded and drawing stamped (NOT FOR CONSTRUCTION).");
     } catch (err) {
       toast(err.message, true);
     }

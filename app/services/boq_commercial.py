@@ -1,8 +1,28 @@
 from __future__ import annotations
 
+DEVICE_COUNT_KEYS: dict[str, str] = {
+    "SPRINKLER": "Sprinkler Heads K5.6 68°C (FP-SPRK)",
+    "PIPE_M": "Sized Sprinkler Pipework (FP-PIPE, m)",
+    "SMOKE_DET": "Smoke Detectors (FA-SMOKE)",
+    "HEAT_DET": "Heat Detectors (FA-SMOKE)",
+    "FIP": "Fire Indicator Panel (FA-SMOKE)",
+    "MCP": "Manual Call Points (FA-MCP)",
+    "ALARM_LOOP_M": "Addressable Alarm Loop (m)",
+    "VOICE_SPKR": "Voice Evac Speakers (VE-SPKR)",
+    "HYDRANT": "Fire Hydrants (FH-HYD)",
+    "HOSE_REEL": "Fire Hose Reels (FH-REEL)",
+    "CA_CYL": "Clean Agent Cylinders (CA-AGENT)",
+    "CA_NOZ": "Clean Agent Nozzles (CA-AGENT)",
+    "EXIT_SIGN": "Exit Signs (EL-EXIT)",
+    "EMERG_LIGHT": "Emergency Luminaires (EL-EXIT)",
+    "TRAVEL_ALERTS": "NCC Travel-Distance Alerts",
+}
+
+NON_BILLABLE_COUNT_KEYS = {DEVICE_COUNT_KEYS["TRAVEL_ALERTS"]}
+
 CONTRACTOR_CATALOGUE: list[dict] = [
     {
-        "key": "Sprinkler Heads K5.6 68°C (FP-SPRK)",
+        "key": DEVICE_COUNT_KEYS["SPRINKLER"],
         "sku": "TYC-TY315-K56",
         "description": "Automatic Sprinkler Head K5.6, 68°C Bulb, Chrome (AS 2118.1 / UL)",
         "unit": "ea",
@@ -11,7 +31,7 @@ CONTRACTOR_CATALOGUE: list[dict] = [
         "match_status": "Matched",
     },
     {
-        "key": "Sized Sprinkler Pipework (FP-PIPE, m)",
+        "key": DEVICE_COUNT_KEYS["PIPE_M"],
         "sku": "PIPE-ERW-GALV",
         "description": "ERW Galvanized Steel Fire Pipework Ø25–Ø100 incl. fittings & hangers",
         "unit": "m",
@@ -20,7 +40,7 @@ CONTRACTOR_CATALOGUE: list[dict] = [
         "match_status": "Matched",
     },
     {
-        "key": "Smoke Detectors (FA-SMOKE)",
+        "key": DEVICE_COUNT_KEYS["SMOKE_DET"],
         "sku": "HOC-SOC-24V",
         "description": "Addressable Photoelectric Smoke Detector + Base (AS 1670.1)",
         "unit": "ea",
@@ -29,7 +49,7 @@ CONTRACTOR_CATALOGUE: list[dict] = [
         "match_status": "Matched",
     },
     {
-        "key": "Heat Detectors (FA-SMOKE)",
+        "key": DEVICE_COUNT_KEYS["HEAT_DET"],
         "sku": "HOC-DCD-58C",
         "description": "Addressable Rate-of-Rise Heat Detector 58°C (Kitchen/Plant)",
         "unit": "ea",
@@ -38,7 +58,7 @@ CONTRACTOR_CATALOGUE: list[dict] = [
         "match_status": "Matched",
     },
     {
-        "key": "Fire Indicator Panel (FA-SMOKE)",
+        "key": DEVICE_COUNT_KEYS["FIP"],
         "sku": "AMP-FIP-4LOOP",
         "description": "4-Loop Addressable Fire Indicator Panel + Battery Backup (AS 7240.2)",
         "unit": "ea",
@@ -47,7 +67,7 @@ CONTRACTOR_CATALOGUE: list[dict] = [
         "match_status": "Matched",
     },
     {
-        "key": "Manual Call Points (FA-MCP)",
+        "key": DEVICE_COUNT_KEYS["MCP"],
         "sku": "KAC-MCP-RED",
         "description": "Addressable Resettable Manual Call Point (Red, Surface/Flush)",
         "unit": "ea",
@@ -56,7 +76,7 @@ CONTRACTOR_CATALOGUE: list[dict] = [
         "match_status": "Matched",
     },
     {
-        "key": "Addressable Alarm Loop (m)",
+        "key": DEVICE_COUNT_KEYS["ALARM_LOOP_M"],
         "sku": "CAB-FP200-2C",
         "description": "2-Core 1.5mm² Fire-Rated Screened Alarm Loop Cable",
         "unit": "m",
@@ -65,7 +85,7 @@ CONTRACTOR_CATALOGUE: list[dict] = [
         "match_status": "Matched",
     },
     {
-        "key": "Voice Evac Speakers (VE-SPKR)",
+        "key": DEVICE_COUNT_KEYS["VOICE_SPKR"],
         "sku": "BOS-LBC-6W",
         "description": "Fire-Rated 6W Ceiling/Wall Voice Evacuation Speaker (100V Line)",
         "unit": "ea",
@@ -74,7 +94,7 @@ CONTRACTOR_CATALOGUE: list[dict] = [
         "match_status": "Matched",
     },
     {
-        "key": "Fire Hydrants (FH-REEL)",
+        "key": DEVICE_COUNT_KEYS["HYDRANT"],
         "sku": "DOB-HYD-LV65",
         "description": "DN65 Fire Hydrant Landing Valve + Storz Adaptor (AS 2419.1)",
         "unit": "ea",
@@ -83,7 +103,7 @@ CONTRACTOR_CATALOGUE: list[dict] = [
         "match_status": "Matched",
     },
     {
-        "key": "Fire Hose Reels (FH-REEL)",
+        "key": DEVICE_COUNT_KEYS["HOSE_REEL"],
         "sku": "CHU-FHR-36M",
         "description": "36m x 19mm Fire Hose Reel + Cabinet + Isolation Valve (AS 2441)",
         "unit": "ea",
@@ -92,16 +112,25 @@ CONTRACTOR_CATALOGUE: list[dict] = [
         "match_status": "Matched",
     },
     {
-        "key": "Clean Agent Units (CA-AGENT)",
+        "key": DEVICE_COUNT_KEYS["CA_CYL"],
         "sku": "KID-IG541-80L",
-        "description": "IG-541 Clean Agent Cylinder & Nozzle Assembly (Server/IT Room)",
+        "description": "IG-541 Clean Agent Cylinder Bank (2x80L, Server/IT Room)",
         "unit": "ea",
         "unit_cost": 2650.00,
         "match_score": 78,
         "match_status": "Held",
     },
     {
-        "key": "Exit Signs (EL-EXIT)",
+        "key": DEVICE_COUNT_KEYS["CA_NOZ"],
+        "sku": "KID-NOZ-360",
+        "description": "IG-541 360-deg Clean Agent Discharge Nozzle",
+        "unit": "ea",
+        "unit_cost": 420.00,
+        "match_score": 90,
+        "match_status": "Matched",
+    },
+    {
+        "key": DEVICE_COUNT_KEYS["EXIT_SIGN"],
         "sku": "CLE-EXIT-LED",
         "description": "LED Illuminated Running-Man Exit Sign, Maintained (AS 2293.1)",
         "unit": "ea",
@@ -110,7 +139,7 @@ CONTRACTOR_CATALOGUE: list[dict] = [
         "match_status": "Matched",
     },
     {
-        "key": "Emergency Luminaires (EL-EXIT)",
+        "key": DEVICE_COUNT_KEYS["EMERG_LIGHT"],
         "sku": "CLE-EM-SPIT",
         "description": "D40 Recessed LED Emergency Spitfire Luminaire (AS 2293.1)",
         "unit": "ea",
@@ -119,6 +148,11 @@ CONTRACTOR_CATALOGUE: list[dict] = [
         "match_status": "Matched",
     },
 ]
+
+_LEGACY_ALIASES: dict[str, str] = {
+    "Fire Hydrants (FH-REEL)": DEVICE_COUNT_KEYS["HYDRANT"],
+    "Clean Agent Units (CA-AGENT)": DEVICE_COUNT_KEYS["CA_CYL"],
+}
 
 
 def build_estimator_boq(
@@ -133,13 +167,24 @@ def build_estimator_boq(
     total_cost = 0.0
     matched_count = 0
 
+    normalized_counts: dict[str, float] = {}
+    for k, v in (device_counts or {}).items():
+        canon = _LEGACY_ALIASES.get(k, k)
+        normalized_counts[canon] = normalized_counts.get(canon, 0.0) + float(v or 0)
+
+    known_keys = {entry["key"] for entry in CONTRACTOR_CATALOGUE} | NON_BILLABLE_COUNT_KEYS
+    unmatched_keys = [k for k, v in normalized_counts.items() if v > 0 and k not in known_keys]
+
+    clamped_margin = min(max(margin_pct, 0.0), 85.0)
+    margin_div = max(1.0 - (clamped_margin / 100.0), 0.15)
+
     for entry in CONTRACTOR_CATALOGUE:
-        raw_qty = float(device_counts.get(entry["key"], 0) or 0)
+        raw_qty = float(normalized_counts.get(entry["key"], 0) or 0)
         if raw_qty <= 0:
             continue
         qty = round(raw_qty, 1)
         line_cost = round(qty * entry["unit_cost"], 2)
-        line_sell = round(line_cost / max(1.0 - (margin_pct / 100.0), 0.1), 2)
+        line_sell = round(line_cost / margin_div, 2)
         total_cost += line_cost
         if entry["match_status"] == "Matched":
             matched_count += 1
@@ -158,11 +203,10 @@ def build_estimator_boq(
             }
         )
 
-    # Add mandatory ZCV / Waterflow / OS&Y valve assembly when sprinklers exist
-    sp_qty = float(device_counts.get("Sprinkler Heads K5.6 68°C (FP-SPRK)", 0) or 0)
+    sp_qty = float(normalized_counts.get(DEVICE_COUNT_KEYS["SPRINKLER"], 0) or 0)
     if sp_qty > 0:
         zcv_cost = 1890.00
-        zcv_sell = round(zcv_cost / max(1.0 - (margin_pct / 100.0), 0.1), 2)
+        zcv_sell = round(zcv_cost / margin_div, 2)
         total_cost += zcv_cost
         matched_count += 1
         items.append(
@@ -211,6 +255,14 @@ def build_estimator_boq(
                 "message": f"Catalogue auto-match {match_pct}% is below 85% target; review Held/Changed items.",
             }
         )
+    if unmatched_keys:
+        guardrails.append(
+            {
+                "severity": "HIGH",
+                "code": "UNCATALOGUED_ITEMS",
+                "message": f"Take-off items missing from Contractor Catalogue: {', '.join(unmatched_keys)}.",
+            }
+        )
 
     return {
         "items": items,
@@ -224,6 +276,7 @@ def build_estimator_boq(
             "margin_floor_pct": margin_floor_pct,
             "value_limit": value_limit,
             "requires_commercial_signoff": len(guardrails) > 0,
+            "pricing_basis_note": "Sample AUD contractor catalogue rates used across prototype packs.",
         },
         "guardrails": guardrails,
     }

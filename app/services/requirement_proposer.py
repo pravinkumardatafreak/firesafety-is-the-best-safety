@@ -4,7 +4,7 @@ import json
 import re
 from dataclasses import dataclass
 
-from sqlalchemy import select
+from sqlalchemy import false as sql_false, select
 from sqlalchemy.orm import Session
 
 from app.models import DocumentRevision, EvidenceItem, ExtractionRun, Project, Requirement
@@ -132,7 +132,7 @@ def generate_proposals_for_project(db: Session, project: Project, latest_run: Ex
     all_evidence = db.scalars(
         select(EvidenceItem).where(
             EvidenceItem.project_id == project.id,
-            EvidenceItem.document_revision_id.in_(current_rev_ids) if current_rev_ids else False,
+            EvidenceItem.document_revision_id.in_(current_rev_ids) if current_rev_ids else sql_false(),
         )
     ).all()
 
@@ -199,6 +199,8 @@ def generate_proposals_for_project(db: Session, project: Project, latest_run: Ex
             perf_hits.append((m.group(1), ev.id))
             if len(perf_hits) >= 8:
                 break
+        if len(perf_hits) >= 8:
+            break
     if perf_hits:
         unique_vals = ", ".join(dict.fromkeys(v for v, _ in perf_hits))
         proposals.append(
@@ -215,18 +217,20 @@ def generate_proposals_for_project(db: Session, project: Project, latest_run: Ex
 
     # 4b. Spec vs Addendum / Hazard Class Conflict Detection
     hazard_mentions: dict[str, list[str]] = {}
-    hazard_re = re.compile(r"\b(light\s*hazard|ordinary\s*hazard\s*[123]?|high\s*hazard|LH|OH[123])\b", re.I)
+    hazard_re = re.compile(r"\b(light\s*hazard|ordinary\s*hazard\s*[123]?|high\s*hazard(?:\s*process)?|LH|OH[123]|HHP)\b", re.I)
     for ev in all_evidence:
         for hm in hazard_re.finditer(ev.normalized_text):
             norm_h = re.sub(r"\s+", " ", hm.group(1).upper())
             if norm_h in ("LIGHT HAZARD", "LH"):
                 norm_h = "Light Hazard (LH)"
+            elif "ORDINARY HAZARD 3" in norm_h or norm_h == "OH3":
+                norm_h = "Ordinary Hazard 3 (OH3)"
             elif "ORDINARY HAZARD 2" in norm_h or norm_h == "OH2":
                 norm_h = "Ordinary Hazard 2 (OH2)"
             elif "ORDINARY HAZARD 1" in norm_h or norm_h == "OH1":
                 norm_h = "Ordinary Hazard 1 (OH1)"
-            elif "HIGH HAZARD" in norm_h:
-                norm_h = "High Hazard"
+            elif "HIGH HAZARD" in norm_h or norm_h == "HHP":
+                norm_h = "High Hazard (HHP)"
             hazard_mentions.setdefault(norm_h, [])
             if ev.id not in hazard_mentions[norm_h]:
                 hazard_mentions[norm_h].append(ev.id)

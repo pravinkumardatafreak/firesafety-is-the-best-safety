@@ -1,9 +1,9 @@
 (() => {
   const STAGES = [
-    [1, "Phase A", "Enquiry In"], [2, "Phase A", "Fire Code Lock"], [3, "Phase A", "Spec & RFI Audit"],
-    [4, "Phase A", "Design & Take-off"], [5, "Phase A", "BOQ & Pricing"], [6, "Phase A", "Approval & Quote"],
-    [7, "Phase B", "Detailed Design"], [8, "Phase B", "Authority Submit"], [9, "Phase B", "IFC / Shop Dwgs"],
-    [10, "Phase B", "Submittals"], [11, "Phase B", "As-Built Handover"],
+    [1, "Phase A", "Enquiry In"], [2, "Phase A", "Fire Code Lock"], [3, "Phase A", "Requirements & Clarifications"],
+    [4, "Phase A", "Design & Quantities"], [5, "Phase A", "BOM & Price"], [6, "Phase A", "Approval & Quote"],
+    [7, "Phase B", "Detailed Design"], [8, "Phase B", "Authority Submission"], [9, "Phase B", "IFC & Shop Drawings"],
+    [10, "Phase B", "Material Submittals"], [11, "Phase B", "As-Built & Handover"],
   ];
 
   const PACK_RULES = {
@@ -46,7 +46,13 @@
   let commSigned = false;
   let zoom = 1.0, panX = 0, panY = 0;
   const $ = (id) => document.getElementById(id);
-  const esc = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  const esc = (s) =>
+    String(s ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
 
   function toast(msg, isErr = false) {
     const el = document.createElement("div");
@@ -193,15 +199,19 @@
     $("demoMeta").textContent = `${packRule.codes} | Footprint: ${s.footprint_m.width}m × ${s.footprint_m.height}m | Blocks: ${s.blocks_expanded} | Doors: ${s.door_openings_detected}`;
 
     const hyd = s.hydraulics || {};
-    const remoteP = Number(hyd.remote_pressure_bar ?? 1.5);
-    const hydPass = remoteP >= packRule.minBar;
-    const hydSummary = `${hyd.remote_head || "Remote head"} (${hyd.equivalent_run_m || "-"}m, ${hyd.main_size || "main"}) at ${remoteP.toFixed(2)} bar vs ${packRule.minBar.toFixed(2)} bar min — ${hydPass ? "PASS" : "REVIEW"}`;
+    const remoteP = Number(hyd.remote_pressure_bar ?? 0);
+    const hydPass = hyd.status === "N/A" ? false : remoteP >= packRule.minBar;
+    const hydSummary = hyd.status === "N/A"
+      ? (hyd.summary || "No sprinklers placed")
+      : `${hyd.remote_head || "Remote head"} (${hyd.equivalent_run_m || "-"}m, ${hyd.main_size || "main"}/${hyd.branch_size || "branch"}, C=${hyd.hazen_williams_c || 120}) at ${remoteP.toFixed(2)} bar vs ${packRule.minBar.toFixed(2)} bar min — ${hydPass ? "PASS" : "REVIEW"}`;
 
-    const gridAudit = `Sprinklers per ${packName}: max ${packRule.maxSpacingM.toFixed(1)}m (${packRule.codes.split("/")[0].trim()}).`;
+    const placedSp = Number(s.placed_sprinkler_spacing_m || s.requested_sprinkler_spacing_m || 3.6);
+    const spOk = placedSp <= packRule.maxSpacingM;
+    const gridAudit = `Placed at ${placedSp.toFixed(2)}m centres (req ${Number(s.requested_sprinkler_spacing_m || placedSp).toFixed(1)}m) vs ${packRule.maxSpacingM.toFixed(1)}m max under ${packName} — ${spOk ? "WITHIN LIMIT" : "EXCEEDS NOMINAL LIMIT"}.`;
 
     $("engChecksBox").innerHTML = `
       <div class="eng-check-card"><strong>Grid Spacing Audit (${esc(packRule.stdShort)})</strong><div class="small muted">${esc(gridAudit)}</div></div>
-      <div class="eng-check-card"><strong>Hydraulic Worst-Case (${esc(packRule.stdShort)})</strong><div><span class="badge ${hydPass ? "badge-ok" : "badge-warn"}">${hydPass ? "PASS" : "REVIEW"}</span> <span class="small">${esc(hydSummary)}</span></div></div>
+      <div class="eng-check-card"><strong>Hydraulic Screening (${esc(packRule.stdShort)})</strong><div><span class="badge ${hyd.status === "N/A" ? "badge-warn" : hydPass ? "badge-ok" : "badge-warn"}">${hyd.status === "N/A" ? "N/A" : hydPass ? "PASS" : "REVIEW"}</span> <span class="small">${esc(hydSummary)}</span></div></div>
       <div class="eng-check-card"><strong>Title Block Stamp</strong><div class="small">CODE: <code>${esc(packRule.stdShort)}</code> | CHECKED: <span class="badge ${engSigned ? "badge-ok" : "badge-danger"}">${esc(engSigned || "Awaiting engineer")}</span></div></div>
     `;
 
@@ -217,8 +227,9 @@
     let svgRendered = d.svg.replace(/NCC \/ AS \(Australia\)/g, esc(packName));
     if (engSigned) {
       svgRendered = svgRendered
-        .replace("CHECKED: Awaiting engineer — NOT FOR CONSTRUCTION", `CHECKED &amp; SIGNED: ${esc(engSigned)} — CONCEPT APPROVED`)
-        .replace('fill="#7f1d1d"', 'fill="#14532d"');
+        .replace("CHECKED: Awaiting engineer — NOT FOR CONSTRUCTION", `CHECKED: ${esc(engSigned)} — CONCEPT ONLY (NOT FOR CONSTRUCTION)`)
+        .replace(/(<rect\b[^>]*\bid="cadStatusBanner"[^>]*\bfill=")#7f1d1d(")/, "$1#14532d$2")
+        .replace('fill="#7f1d1d" fill-opacity="0.9"', 'fill="#14532d" fill-opacity="0.9"');
     }
     $("svgCanvas").innerHTML = svgRendered;
     panX = 0; panY = 0; setZoom(1.0);
@@ -236,7 +247,7 @@
     });
     $("svgCanvas").addEventListener("click", () => { pinned = null; });
 
-    const layers = ["A-WALL", "A-ANNO", "FP-SPRK", "FP-PIPE", "FP-SIZE", "FA-SMOKE", "FA-MCP", "FA-ALARM-LOOP", "VE-SPKR", "FH-REEL", "CA-AGENT", "EL-EXIT", "COVERAGE-RINGS", "NCC-TRAVEL-ALERT"];
+    const layers = ["A-WALL", "A-ANNO", "FP-SPRK", "FP-PIPE", "FP-SIZE", "FA-SMOKE", "FA-MCP", "FA-ALARM-LOOP", "VE-SPKR", "FH-HYD", "FH-REEL", "CA-AGENT", "EL-EXIT", "COVERAGE-RINGS", "NCC-TRAVEL-ALERT"];
     $("layerToggles").innerHTML = "";
     layers.forEach((lid) => {
       const lbl = document.createElement("label");
@@ -248,7 +259,11 @@
 
     $("bomBody").innerHTML = Object.entries(s.device_counts).map(([k, v]) => `<tr><td>${esc(k)}</td><td><strong>${esc(v)}</strong></td></tr>`).join("");
     const alerts = (s.travel_alerts || []).filter((a) => a.distance_m > packRule.maxTravelM || packName === "NCC / AS (Australia)");
-    $("alertsBox").innerHTML = alerts.slice(0, 8).map((a) => `<div class="req-uncertainty">(${esc(a.path_mode)}) "${esc(a.room)}": ${a.distance_m}m (limit ${packRule.maxTravelM}m under ${esc(packRule.stdShort)})</div>`).join("") || `<div class="badge badge-ok">No rooms exceeded ${packRule.maxTravelM}m travel limit under ${esc(packName)}.</div>`;
+    const egStats = s.egress_check_stats || {};
+    const statsNote = egStats.direct_fallback > 0 || s.travel_alerts_truncated
+      ? `<div class="small muted">Egress checks: ${egStats.wall_routed || 0} wall-routed, ${egStats.direct_fallback || 0} straight-line fallback${s.travel_alerts_truncated ? ` | Showing top 25 of ${egStats.total_alerts} alerts` : ""}${egStats.fabricated_exits ? " | WARNING: Corner fallback exits synthesized" : ""}</div>`
+      : "";
+    $("alertsBox").innerHTML = (statsNote + alerts.slice(0, 8).map((a) => `<div class="req-uncertainty">(${esc(a.path_mode)}) "${esc(a.room)}": ${a.distance_m}m (limit ${packRule.maxTravelM}m under ${esc(packRule.stdShort)})</div>`).join("")) || `<div class="badge badge-ok">No rooms exceeded ${packRule.maxTravelM}m travel limit under ${esc(packName)}.</div>`;
     renderBoq();
   }
 
@@ -297,9 +312,9 @@
     for (const model of GEMINI_MODELS) {
       out.textContent = `Calling Google AI Studio (${model})...`;
       try {
-        const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(key)}`, {
+        const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: { "Content-Type": "application/json", "x-goog-api-key": key },
           body: JSON.stringify({
             contents: [{ parts: [{ text: `Review this fire-protection concept summary under ${packName} conservatively (do not certify compliance). Give 4 concise engineering & bid checkpoints:\n${JSON.stringify(d.summary)}` }] }],
           }),

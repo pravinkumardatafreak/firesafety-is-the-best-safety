@@ -1,20 +1,23 @@
 from __future__ import annotations
 
+import html
 import json
+import re
 import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
-from pathlib import Path
-
 from email.parser import BytesParser
 from email.policy import default as email_default
+from pathlib import Path
+
+import ezdxf
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
-from sqlalchemy import select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from app.config import DELIVERABLES_DIR, PARSER_VERSION, ROLES, SAFETY_DISCLAIMER, STATIC_DIR, ensure_directories
+from app.config import DELIVERABLES_DIR, MAX_UPLOAD_BYTES, PARSER_VERSION, ROLES, SAFETY_DISCLAIMER, STATIC_DIR, ensure_directories
 from app.database import SessionLocal, get_db, init_db
 from app.models import (
     AuditEvent,
@@ -100,12 +103,22 @@ def get_actor_context(
     x_actor_name: str = Header(default="Alex Morgan"),
     x_actor_role: str = Header(default="Estimator"),
 ) -> dict[str, str]:
+    """Read local demo actor/tenant headers (prototype lacks JWT auth; upgrade before multi-user deployment)."""
     role = x_actor_role if x_actor_role in ROLES else "Estimator"
     return {
         "tenant_id": x_tenant_id.strip() or "tenant-default",
         "actor": x_actor_name.strip() or "Anonymous Reviewer",
         "actor_role": role,
     }
+
+
+def _require_roles(ctx: dict[str, str], allowed_roles: set[str], action_label: str) -> None:
+    if ctx["actor_role"] not in allowed_roles:
+        allowed_str = ", ".join(sorted(allowed_roles))
+        raise HTTPException(
+            status_code=403,
+            detail=f"Role '{ctx['actor_role']}' is not permitted for {action_label}. Allowed roles: {allowed_str}.",
+        )
 
 
 def _get_project_checked(
@@ -133,7 +146,7 @@ def _get_project_checked(
 
 PYROVA_11_STAGES = [
     {"num": 1, "phase": "Phase A: Enquiry", "name": "Enquiry In"},
-    {"num": 2, "phase": "Phase A: Enquiry", "name": "Fire Code & Bid Decision"},
+    {"num": 2, "phase": "Phase A: Enquiry", "name": "Fire Code Lock"},
     {"num": 3, "phase": "Phase A: Enquiry", "name": "Requirements & Clarifications"},
     {"num": 4, "phase": "Phase A: Enquiry", "name": "Design & Quantities"},
     {"num": 5, "phase": "Phase A: Enquiry", "name": "BOM & Price"},
@@ -493,6 +506,8 @@ def update_project_context(
     ctx: dict[str, str] = Depends(get_actor_context),
 ):
     proj = _get_project_checked(db, project_id, ctx, "UPDATE_CONTEXT")
+    if body.mark_verified:
+        _require_roles(ctx, {"Fire-Protection Engineer", "Project Manager", "Administrator"}, "context verification")
     proj.country_jurisdiction = body.country_jurisdiction.strip()
     proj.state_territory = body.state_territory.strip()
     proj.building_use_classification = body.building_use_classification.strip()
@@ -603,7 +618,18 @@ async def upload_document(
     ctx: dict[str, str] = Depends(get_actor_context),
 ):
     proj = _get_project_checked(db, project_id, ctx, "UPLOAD_DOCUMENT")
+    cl_hdr = request.headers.get("content-length")
+    if cl_hdr and cl_hdr.isdigit() and int(cl_hdr) > MAX_UPLOAD_BYTES + (2 * 1024 * 1024):
+        raise HTTPException(
+            status_code=413,
+            detail=f"Upload exceeds maximum allowed size of {MAX_UPLOAD_BYTES // (1024 * 1024)} MB.",
+        )
     raw_body = await request.body()
+    if len(raw_body) > MAX_UPLOAD_BYTES + (2 * 1024 * 1024):
+        raise HTTPException(
+            status_code=413,
+            detail=f"Upload exceeds maximum allowed size of {MAX_UPLOAD_BYTES // (1024 * 1024)} MB.",
+        )
     content_type = request.headers.get("content-type", "")
     filename, data, revision_label, document_id = _parse_upload_payload(content_type, raw_body)
     try:
@@ -718,8 +744,9 @@ def draft_fire_safety_cad(
         source_filename = rev.original_filename
         source_rev_id = rev.id
     elif body.workspace_sample_path:
-        candidate = (DELIVERABLES_DIR / body.workspace_sample_path).resolve()
-        if not str(candidate).startswith(str(DELIVERABLES_DIR.resolve())) or not candidate.is_file():
+        base_dir = DELIVERABLES_DIR.resolve()
+        candidate = (base_dir / body.workspace_sample_path).resolve()
+        if not candidate.is_relative_to(base_dir) or not candidate.is_file():
             raise HTTPException(status_code=404, detail="Workspace sample DXF not found.")
         if candidate.suffix.lower() != ".dxf":
             raise HTTPException(status_code=400, detail="Selected workspace file is not a .dxf file.")
@@ -871,34 +898,61 @@ def signoff_cad_draft(
     ctx: dict[str, str] = Depends(get_actor_context),
 ):
     proj = _get_project_checked(db, project_id, ctx, "ENGINEER_SIGNOFF")
+    _require_roles(ctx, {"Fire-Protection Engineer", "Administrator"}, "engineer drawing sign-off")
     rec = db.get(GeneratedDrawing, draft_id)
     if not rec or rec.project_id != proj.id:
         raise HTTPException(status_code=404, detail="Generated drawing not found.")
 
     now = datetime.now(timezone.utc)
-    signed_label = f"{body.engineer_name.strip()} (PIN/Lic Verified)"
+    signed_label = f"{body.engineer_name.strip()} (Self-Attested Prototype Sign-Off)"
     rec.engineer_signed_by = signed_label
     rec.engineer_signed_at = now
     rec.signoff_notes = body.rationale.strip()
 
-    # Stamp project engineer approval
+    # Stamp project engineer approval without jumping earlier skipped stages
     proj.engineer_approved_by = signed_label
     proj.engineer_approved_at = now
-    if proj.stage_number < 6:
+    if proj.stage_number == 4:
         proj.stage_number = 5
 
-    # Update SVG header stamp if present
+    # Update SVG status banner only (preserve hydrant red #7f1d1d and keep NOT FOR CONSTRUCTION)
     svg_path = resolve_derived_path(rec.output_svg_key)
     if svg_path.exists():
         svg_txt = svg_path.read_text(encoding="utf-8")
-        svg_txt = svg_txt.replace("CHECKED: Awaiting engineer — NOT FOR CONSTRUCTION", f"CHECKED &amp; SIGNED: {body.engineer_name.strip()} — CONCEPT APPROVED")
-        svg_txt = svg_txt.replace("fill=\"#7f1d1d\"", "fill=\"#14532d\"")
+        safe_eng = html.escape(body.engineer_name.strip())
+        svg_txt = svg_txt.replace(
+            "CHECKED: Awaiting engineer — NOT FOR CONSTRUCTION",
+            f"CHECKED: {safe_eng} — CONCEPT ONLY (NOT FOR CONSTRUCTION)",
+        )
+        svg_txt = re.sub(
+            r'(<rect\b[^>]*\bid="cadStatusBanner"[^>]*\bfill=")#7f1d1d(")',
+            r"\g<1>#14532d\2",
+            svg_txt,
+        )
         svg_path.write_text(svg_txt, encoding="utf-8")
+
+    # Keep downloadable DXF title block synchronized with SVG sign-off state
+    dxf_path = resolve_derived_path(rec.output_dxf_key)
+    if dxf_path.exists():
+        try:
+            dxf_doc = ezdxf.readfile(str(dxf_path))
+            if "AU FIRE SAFETY DRAFT" in dxf_doc.layouts:
+                for ent in dxf_doc.layouts.get("AU FIRE SAFETY DRAFT"):
+                    if ent.dxftype() == "TEXT" and "CHECKED: Awaiting engineer" in ent.dxf.text:
+                        parts = ent.dxf.text.split("|")[0].strip()
+                        ent.dxf.text = (
+                            f"{parts} | CHECKED: {body.engineer_name.strip()} | "
+                            f"STAMP: CONCEPT ONLY ({now.strftime('%Y-%m-%d')})"
+                        )
+                        ent.dxf.layer = "AU-TITLEBLOCK"
+            dxf_doc.saveas(str(dxf_path))
+        except Exception:
+            pass
 
     summary = json.loads(rec.summary_json or "{}")
     if "title_block_stamp" in summary:
         summary["title_block_stamp"]["checked"] = signed_label
-        summary["title_block_stamp"]["stamp"] = f"Signed {now.strftime('%Y-%m-%d')}"
+        summary["title_block_stamp"]["stamp"] = f"Concept Only ({now.strftime('%Y-%m-%d')})"
         rec.summary_json = json.dumps(summary, ensure_ascii=False)
 
     db.add(
@@ -907,9 +961,9 @@ def signoff_cad_draft(
             tenant_id=proj.tenant_id,
             target_type="GENERATED_DRAWING",
             target_id=rec.id,
-            actor=body.engineer_name.strip(),
-            actor_role="Fire-Protection Engineer",
-            action="ENGINEER_2FA_SIGNOFF",
+            actor=ctx["actor"],
+            actor_role=ctx["actor_role"],
+            action="ENGINEER_PROTOTYPE_SIGNOFF",
             rationale=body.rationale.strip(),
         )
     )
@@ -917,12 +971,16 @@ def signoff_cad_draft(
         db,
         tenant_id=proj.tenant_id,
         project_id=proj.id,
-        actor=body.engineer_name.strip(),
-        actor_role="Fire-Protection Engineer",
-        action="ENGINEER_2FA_SIGNOFF",
+        actor=ctx["actor"],
+        actor_role=ctx["actor_role"],
+        action="ENGINEER_PROTOTYPE_SIGNOFF",
         object_type="GeneratedDrawing",
         object_id=rec.id,
-        detail={"engineer": body.engineer_name.strip(), "pin_verified": True},
+        detail={
+            "engineer_named": body.engineer_name.strip(),
+            "attestation": "self_attested_no_external_registry_check",
+            "license_ref_supplied": bool(body.license_or_pin.strip()),
+        },
     )
     db.commit()
     return {"id": rec.id, "engineer_signed_by": rec.engineer_signed_by, "summary": summary}
@@ -973,6 +1031,7 @@ def approve_commercial_quote(
     ctx: dict[str, str] = Depends(get_actor_context),
 ):
     proj = _get_project_checked(db, project_id, ctx, "COMMERCIAL_APPROVE")
+    _require_roles(ctx, {"Commercial Manager", "Administrator"}, "commercial quote approval")
     if not proj.engineer_approved_by:
         raise HTTPException(
             status_code=400,
@@ -1144,17 +1203,23 @@ def list_evidence(
         stmt = stmt.where(EvidenceItem.document_revision_id == revision_id)
     if source_type:
         stmt = stmt.where(EvidenceItem.source_type == source_type)
+    q_low = q.strip().lower()
+    if q_low:
+        like_pat = f"%{q_low}%"
+        stmt = stmt.where(
+            or_(
+                func.lower(EvidenceItem.normalized_text).like(like_pat),
+                func.lower(EvidenceItem.page_or_entity_ref).like(like_pat),
+            )
+        )
 
-    rows = db.scalars(stmt).all()
+    rows = db.scalars(stmt.limit(limit)).all()
     rev_map = {
         r.id: r
         for r in db.scalars(select(DocumentRevision).where(DocumentRevision.project_id == proj.id)).all()
     }
-    q_low = q.strip().lower()
     filtered = []
     for e in rows:
-        if q_low and q_low not in e.normalized_text.lower() and q_low not in e.page_or_entity_ref.lower():
-            continue
         rv = rev_map.get(e.document_revision_id)
         filtered.append(
             {
@@ -1174,8 +1239,6 @@ def list_evidence(
                 "flags": json.loads(e.flags_json or "[]"),
             }
         )
-        if len(filtered) >= limit:
-            break
     return {"items": filtered, "returned": len(filtered)}
 
 
@@ -1187,6 +1250,20 @@ def create_requirement(
     ctx: dict[str, str] = Depends(get_actor_context),
 ):
     proj = _get_project_checked(db, project_id, ctx, "CREATE_REQUIREMENT")
+    valid_ev_ids: list[str] = []
+    if body.evidence_ids:
+        matched = db.scalars(
+            select(EvidenceItem.id).where(
+                EvidenceItem.project_id == proj.id,
+                EvidenceItem.id.in_(body.evidence_ids),
+            )
+        ).all()
+        valid_ev_ids = list(dict.fromkeys(matched))
+        if not valid_ev_ids:
+            raise HTTPException(
+                status_code=400,
+                detail="Provided evidence_ids do not exist in this project; cannot mark requirement VERIFIED.",
+            )
     req = Requirement(
         project_id=proj.id,
         tenant_id=proj.tenant_id,
@@ -1194,9 +1271,9 @@ def create_requirement(
         title=body.title.strip(),
         statement=body.statement.strip(),
         proposed_value=body.proposed_value.strip(),
-        evidence_ids_json=json.dumps(body.evidence_ids),
+        evidence_ids_json=json.dumps(valid_ev_ids),
         origin="HUMAN_CREATED",
-        status="VERIFIED" if body.evidence_ids else "UNRESOLVED",
+        status="VERIFIED" if valid_ev_ids else "UNRESOLVED",
         uncertainty_note=body.uncertainty_note.strip(),
         reviewer=ctx["actor"],
         reviewer_role=ctx["actor_role"],
@@ -1229,6 +1306,8 @@ def decide_requirement(
     ctx: dict[str, str] = Depends(get_actor_context),
 ):
     proj = _get_project_checked(db, project_id, ctx, "DECIDE_REQUIREMENT")
+    if body.action == "VERIFY":
+        _require_roles(ctx, {"Fire-Protection Engineer", "Project Manager", "Administrator"}, "verifying requirements")
     req = db.get(Requirement, req_id)
     if not req or req.project_id != proj.id:
         raise HTTPException(status_code=404, detail="Requirement not found.")
@@ -1409,8 +1488,6 @@ def export_handoff_pack(
         detail={"format": fmt_low},
         trace_id=uuid.uuid4().hex[:16],
     )
-    if proj.workflow_state in ("INTAKE", "IN_REVIEW"):
-        proj.workflow_state = "HANDOFF_PACK_EXPORTED"
     db.commit()
 
     if fmt_low == "json":

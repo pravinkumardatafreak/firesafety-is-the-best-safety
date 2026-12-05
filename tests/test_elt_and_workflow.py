@@ -211,14 +211,30 @@ def test_pdf_ocr_flag_and_text_injection_guard_and_workflow_exports(client: Test
     sprinkler_req = next(r for r in reqs if "Sprinkler" in r["title"])
     assert len(sprinkler_req["citations"]) > 0
 
-    # Verify requirement with rationale
+    # Verification rationale + PDF with XML-special chars (&, <, >) must export cleanly without 500
     dec = client.post(
         f"/api/projects/{proj_id}/requirements/{sprinkler_req['id']}/decide",
         headers=_headers(role="Fire-Protection Engineer"),
-        json={"action": "VERIFY", "rationale": "Confirmed against spec Clause 4.1"},
+        json={
+            "action": "VERIFY",
+            "rationale": "Confirmed spec Clause 4.1: Ø25–Ø100 incl. fittings & hangers; P > 0.48 bar & < 12 bar",
+        },
     )
     assert dec.status_code == 200
     assert dec.json()["status"] == "VERIFIED"
+
+    # Junk evidence_ids must not yield a VERIFIED human requirement
+    bad_req = client.post(
+        f"/api/projects/{proj_id}/requirements",
+        headers=_headers(role="Fire-Protection Engineer"),
+        json={
+            "category": "SYSTEM_SCOPE",
+            "title": "Fake Citation Test",
+            "statement": "Testing forged evidence ID",
+            "evidence_ids": ["nonexistent-id-123"],
+        },
+    )
+    assert bad_req.status_code == 400
 
     # Raise clarification from an unresolved item
     clr = client.post(
@@ -404,7 +420,8 @@ def test_australian_fire_safety_cad_drafting_agents_on_ground_floor_and_massive_
     alert_rooms = {a["room"].upper() for a in gf["summary"]["travel_alerts"]}
     assert not ({"S.NO", "TYPE", "DESCRIPTION", "1"} & alert_rooms)
 
-    # Verify Governance Gate: Stage 6 & Commercial Approval blocked before Engineer 2FA Sign-Off
+    # Verify Governance Gate & Role Enforcement:
+    # 1. Stage 6 blocked before Engineer sign-off
     gate_block = client.patch(
         f"/api/projects/{proj_id}/stage",
         headers=_headers(),
@@ -412,18 +429,53 @@ def test_australian_fire_safety_cad_drafting_agents_on_ground_floor_and_massive_
     )
     assert gate_block.status_code == 400
 
-    # Sign off as named engineer -> Stage 6 & Commercial Approval succeed
+    # 2. Estimator cannot perform Engineer sign-off -> 403
+    bad_role_sign = client.post(
+        f"/api/projects/{proj_id}/cad-drafts/{gf['id']}/signoff",
+        headers=_headers(role="Estimator"),
+        json={"engineer_name": "Alex Morgan", "license_or_pin": "DEMO-0000"},
+    )
+    assert bad_role_sign.status_code == 403
+
+    # 3. Degenerate XREF coordination sheet rejected loudly (400), never priced
+    degen_res = client.post(
+        f"/api/projects/{proj_id}/cad-draft",
+        headers=_headers(role="Fire-Protection Engineer"),
+        json={"workspace_sample_path": "Fire_Safety_MVP_Ground_Floor.dxf"},
+    )
+    assert degen_res.status_code == 400
+
+    # 4. Sign off as Fire-Protection Engineer -> SVG & DXF stay synchronized and keep NOT FOR CONSTRUCTION
     sign = client.post(
         f"/api/projects/{proj_id}/cad-drafts/{gf['id']}/signoff",
         headers=_headers(role="Fire-Protection Engineer"),
-        json={"engineer_name": "Dr. Sarah Chen, CPEng", "license_or_pin": "NER-44821"},
+        json={"engineer_name": "Alex Morgan", "license_or_pin": "DEMO-0000"},
     )
     assert sign.status_code == 200
-    assert "Sarah Chen" in sign.json()["engineer_signed_by"]
+    assert "Alex Morgan" in sign.json()["engineer_signed_by"]
+
+    signed_svg = client.get(f"/api/projects/{proj_id}/cad-drafts/{gf['id']}/svg", headers=_headers()).text
+    assert "NOT FOR CONSTRUCTION" in signed_svg
+    assert 'fill="#14532d"' in signed_svg.split('id="cadStatusBanner"', 1)[1]
+
+    signed_dxf_bytes = client.get(f"/api/projects/{proj_id}/cad-drafts/{gf['id']}/dxf", headers=_headers()).content
+    signed_dxf_path = tmp_path / "gf_signed.dxf"
+    signed_dxf_path.write_bytes(signed_dxf_bytes)
+    signed_doc = ezdxf.readfile(str(signed_dxf_path))
+    tb_texts = [e.dxf.text for e in signed_doc.layouts.get("AU FIRE SAFETY DRAFT") if e.dxftype() == "TEXT"]
+    assert any("CHECKED: Alex Morgan" in t for t in tb_texts)
 
     boq = client.get(f"/api/projects/{proj_id}/estimator-boq", headers=_headers()).json()
     assert boq["has_draft"] is True
     assert boq["summary"]["auto_match_pct"] >= 85.0
+
+    # Estimator blocked from Commercial Manager approval -> 403
+    bad_comm = client.post(
+        f"/api/projects/{proj_id}/commercial-approve",
+        headers=_headers(role="Estimator"),
+        json={"margin_pct": 22.0},
+    )
+    assert bad_comm.status_code == 403
 
     comm = client.post(
         f"/api/projects/{proj_id}/commercial-approve",
@@ -433,7 +485,41 @@ def test_australian_fire_safety_cad_drafting_agents_on_ground_floor_and_massive_
     assert comm.status_code == 200
     assert comm.json()["stage_number"] == 6
 
-    # 2. Draft on massive 164 MB OAB-25A09_Fire_Existing_Architectural_Source.dxf (Class 8 Industrial / OH2)
+    # Handoff pack includes governance sign-off, stage, drawings, and BOQ without mutating GET workflow state
+    handoff = client.get(f"/api/projects/{proj_id}/export/json", headers=_headers()).json()
+    assert handoff["project"]["stage_number"] == 6
+    assert "Alex Morgan" in (handoff["project"]["engineer_approved_by"] or "")
+    assert len(handoff["generated_drawings"]) >= 1
+    assert handoff["latest_estimator_boq"] is not None
+
+    # 2. Clean-clone check on Flooring_HONOR_Architectural_Source.dxf + FH-HYD layer check
+    assert "FH-HYD" in layer_names
+    res_honor = client.post(
+        f"/api/projects/{proj_id}/cad-draft",
+        headers=_headers(role="Fire-Protection Engineer"),
+        json={
+            "workspace_sample_path": "source_xrefs/Flooring_HONOR_Architectural_Source.dxf",
+            "ncc_class": "Class 5 (Office)",
+            "hazard_class": "LH",
+            "unit_mode": "AUTO",
+            "sprinkler_spacing_m": 3.6,
+        },
+    )
+    assert res_honor.status_code == 201
+    assert res_honor.json()["summary"]["total_devices"] > 10
+
+
+_OAB_SAMPLE = DELIVERABLES_DIR / "source_xrefs" / "OAB-25A09_Fire_Existing_Architectural_Source.dxf"
+
+
+@pytest.mark.skipif(not _OAB_SAMPLE.is_file(), reason="157 MB OAB architectural XREF excluded from git clone (>100 MB limit)")
+def test_massive_oab_cad_drafting_streaming_and_ai_review_no_500(client: TestClient, monkeypatch: pytest.MonkeyPatch):
+    proj_id = client.post(
+        "/api/projects",
+        headers=_headers(role="Fire-Protection Engineer"),
+        json={"name": "Massive OAB Workshop", "owner": "Alex Morgan"},
+    ).json()["id"]
+
     res_oab = client.post(
         f"/api/projects/{proj_id}/cad-draft",
         headers=_headers(role="Fire-Protection Engineer"),
@@ -455,4 +541,29 @@ def test_australian_fire_safety_cad_drafting_agents_on_ground_floor_and_massive_
     assert len(oab["agent_trace"]) == 5
     assert oab["summary"]["total_devices"] > 20
     assert oab["summary"]["blocks_expanded"] > 0
+
+    # Verify ai-review runs cleanly with REST header x-goog-api-key (no ImportError on missing google-genai)
+    class _FakeResp:
+        status_code = 200
+        is_success = True
+        content = b'{"candidates":[{"content":{"parts":[{"text":"OK review"}]}}]}'
+        text = ""
+
+        def json(self):
+            return {"candidates": [{"content": {"parts": [{"text": "OK review"}]}}]}
+
+    captured_headers = {}
+
+    def _fake_post(url, headers=None, json=None, timeout=None):
+        captured_headers.update(headers or {})
+        return _FakeResp()
+
+    monkeypatch.setattr("app.services.ai_copilot.httpx.post", _fake_post)
+    ai_res = client.post(
+        f"/api/projects/{proj_id}/ai-review",
+        headers={**_headers(), "X-Gemini-Api-Key": "dummy-test-key"},
+    )
+    assert ai_res.status_code == 200
+    assert ai_res.json()["commentary"] == "OK review"
+    assert captured_headers.get("x-goog-api-key") == "dummy-test-key"
 

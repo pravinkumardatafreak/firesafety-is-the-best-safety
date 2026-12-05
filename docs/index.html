@@ -128,7 +128,7 @@
             <h3>Bid &amp; Spec Audit + Google AI Studio (Gemini) Copilot</h3>
             <p class="muted small">Enter your own Google AI Studio <code>GEMINI_API_KEY</code> (kept only in your browser) to analyze the loaded CAD summary &amp; spec clauses.</p>
           </div>
-          <span class="badge badge-info">100% Sample Clauses Audited</span>
+          <span class="badge badge-info">Sample Clause Audit (Prototype)</span>
         </div>
         <form id="aiForm" class="ai-copilot-bar">
           <input type="password" id="aiKey" autocomplete="off" placeholder="Paste Google AI Studio GEMINI_API_KEY (client-side only)" />
@@ -159,8 +159,8 @@
         <button type="button" class="btn-icon" id="btnCloseSignoff">&times;</button>
       </div>
       <form id="signoffForm" class="stack-form">
-        <label><span>Licensed Fire Engineer Name *</span><input type="text" id="soName" required value="Dr. Sarah Chen, CPEng" /></label>
-        <label><span>2FA PIN / License Number *</span><input type="password" id="soPin" autocomplete="off" required value="NER-44821" /></label>
+        <label><span>Reviewer Name (Self-Attested Prototype) *</span><input type="text" id="soName" required placeholder="e.g., Alex Morgan (Prototype Reviewer)" value="Demo Reviewer (Non-Licensed Prototype)" /></label>
+        <label><span>Prototype PIN / Reference *</span><input type="password" id="soPin" autocomplete="off" required placeholder="e.g., DEMO-0000" value="DEMO-0000" /></label>
         <label><span>Engineering Review Notes *</span><textarea id="soNotes" rows="2" required>Verified grid spacing, hydraulic pressure, and clean-agent / egress layers.</textarea></label>
         <div class="modal-footer">
           <button type="button" class="btn btn-outline" id="btnCancelSignoff">Cancel</button>

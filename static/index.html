@@ -647,8 +647,8 @@
         <button class="btn-icon" data-close="modalEngineerSignoff">&times;</button>
       </div>
       <form id="engineerSignoffForm" class="stack-form">
-        <label><span>Licensed Fire Engineer Name *</span><input type="text" id="esName" required placeholder="e.g., Dr. Sarah Chen, CPEng" /></label>
-        <label><span>2FA Verification PIN / License ID *</span><input type="password" id="esPin" required placeholder="e.g., NER-44821" /></label>
+        <label><span>Reviewer / Fire Engineer Name (Self-Attested Prototype) *</span><input type="text" id="esName" required placeholder="e.g., Alex Morgan (Prototype Reviewer)" /></label>
+        <label><span>Prototype PIN / Reference *</span><input type="password" id="esPin" autocomplete="off" required placeholder="e.g., DEMO-0000" /></label>
         <label><span>Engineering Review Notes *</span><textarea id="esNotes" rows="2" required>Verified grid spacing, hydraulic pressure >= 0.48 bar, and clean agent suppression zones.</textarea></label>
         <div class="modal-footer">
           <button type="button" class="btn btn-outline" data-close="modalEngineerSignoff">Cancel</button>

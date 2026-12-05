@@ -12,6 +12,7 @@ import ezdxf
 from ezdxf import units as dxf_units
 
 from app.config import LARGE_DXF_THRESHOLD_BYTES
+from app.services.boq_commercial import DEVICE_COUNT_KEYS
 
 JURISDICTION_PACKS: dict[str, dict] = {
     "NCC / AS (Australia)": {
@@ -19,24 +20,28 @@ JURISDICTION_PACKS: dict[str, dict] = {
         "lh_max_spacing_m": 4.6,
         "lh_design_spacing_m": 3.6,
         "min_remote_bar": 0.48,
+        "max_travel_m": 30.0,
     },
     "NFPA (NFPA 13 / 72)": {
         "codes": "NFPA 13 / NFPA 72 / NFPA 14 / NFPA 101",
         "lh_max_spacing_m": 4.6,
         "lh_design_spacing_m": 3.6,
         "min_remote_bar": 0.48,
+        "max_travel_m": 61.0,
     },
     "UAE FLSC 2018": {
         "codes": "UAE Fire & Life Safety Code 2018 / NFPA 13 / NFPA 72",
         "lh_max_spacing_m": 4.6,
         "lh_design_spacing_m": 3.6,
         "min_remote_bar": 0.48,
+        "max_travel_m": 45.0,
     },
     "NBC 2016 (India)": {
         "codes": "NBC 2016 Part 4 / IS 15105 / IS 2189 / IS 3844",
         "lh_max_spacing_m": 4.5,
         "lh_design_spacing_m": 3.6,
         "min_remote_bar": 0.50,
+        "max_travel_m": 30.0,
     },
 }
 
@@ -86,14 +91,14 @@ HAZARD_SPRINKLER_SPACING_M: dict[str, float] = {
     "HHP": 2.5,
 }
 
-_EXIT_KW = re.compile(r"\b(stair|staircase|exit|egress|lobby|foyer|entry|entrance|reception|fire\s*door|lift)\b", re.I)
+_EXIT_KW = re.compile(r"\b(stair|staircase|exit|egress|fire\s*door|escape)\b", re.I)
 _HEAT_KW = re.compile(r"\b(kitchen|pantry|plant|boiler|workshop|welding|laundry|shower|bath|generator|switch)\b", re.I)
 _CLEAN_AGENT_KW = re.compile(r"\b(server|it\s*room|data\s*cent|mdf|idf|comms|telecom|ups\s*server)\b", re.I)
 _OH1_KW = re.compile(r"\b(ups|electrical|switchgear|battery|store|storage|archive|plant)\b", re.I)
 _DIM_MM_RE = re.compile(r"\b(\d{4,5})\s*[xX×]\s*(\d{4,5})\b")
 _MTEXT_CLEAN_RE = re.compile(r"\\[A-Za-z][^;]*;|\\P|\{|\}")
 
-# Filter out schedule table headers, title-block labels, and pure numbers from physical room egress checks
+# Filter out schedule table headers, title-block labels, pipe callouts, and pure numbers from room egress checks
 _SCHEDULE_NOISE_RE = re.compile(
     r"^(?:"
     r"\d+(?:\.\d+)?|"
@@ -101,7 +106,10 @@ _SCHEDULE_NOISE_RE = re.compile(
     r"s\.?\s*no\.?|sr\.?\s*no\.?|sl\.?\s*no\.?|type|description|door\s*size|window\s*size|"
     r"lintel|sill|remarks?|qty|unit|nos|mark|tag|schedule|legend|notes?|scale|date|rev|"
     r"dwg\.?\s*no\.?|checked|drawn|approved|project|client|sheet|title|detail|elev|sec|"
-    r"\d+\s*[xX×]\s*\d+(?:\s*mm)?"
+    r"\d+\s*[xX×]\s*\d+(?:\s*mm)?|"
+    r"ø\s*\d+.*|diam\.?\s*\d+.*|dn\s*\d+.*|"
+    r"for|to\s+nearest.*|drain\s+point|zcv\s+interface.*|os\s*&\s*y\s+gate\s+valve|"
+    r"taping\s+from.*|under\s*ground|sprinkler\s*(?:&|and)?\s*hydrant\s*system|sprinkler\s*system"
     r")$",
     re.I,
 )
@@ -113,15 +121,20 @@ def _is_schedule_or_table_label(name: str) -> bool:
         return True
     if _SCHEDULE_NOISE_RE.match(s):
         return True
-    if s.upper().startswith(("DOOR SCHEDULE", "WINDOW SCHEDULE", "ROOM SCHEDULE", "LEGEND", "GENERAL NOTES")):
+    if s.upper().startswith(("DOOR SCHEDULE", "WINDOW SCHEDULE", "ROOM SCHEDULE", "LEGEND", "GENERAL NOTES", "Ø")):
         return True
     return False
 
 
-def _is_wall_layer(layer: str) -> bool:
+def _is_non_wall_layer(layer: str) -> bool:
     low = layer.lower()
-    if any(skip in low for skip in ("dim", "hat", "text", "anno", "grid", "title")):
+    return any(skip in low for skip in ("dim", "hat", "text", "anno", "grid", "title", "leader", "furn", "symb"))
+
+
+def _is_wall_layer(layer: str) -> bool:
+    if _is_non_wall_layer(layer):
         return False
+    low = layer.lower()
     return any(k in low for k in ("wall", "parti", "struct", "col"))
 
 
@@ -140,18 +153,18 @@ def _is_mech_layer(layer: str) -> bool:
 
 
 def _size_pipe_by_heads(head_count: int) -> tuple[str, float]:
-    """Return (label, internal_diameter_mm) by downstream sprinkler head count."""
+    """Return (label, internal_diameter_mm) per NFPA 13 Table 23.7.2.1 Steel Light Hazard Schedule (conceptual)."""
     if head_count <= 2:
         return "Ø25", 27.2
-    if head_count <= 5:
+    if head_count <= 3:
         return "Ø32", 35.9
-    if head_count <= 10:
+    if head_count <= 5:
         return "Ø40", 41.8
-    if head_count <= 20:
+    if head_count <= 10:
         return "Ø50", 53.0
-    if head_count <= 40:
+    if head_count <= 30:
         return "Ø65", 68.8
-    if head_count <= 80:
+    if head_count <= 60:
         return "Ø80", 80.7
     return "Ø100", 105.3
 
@@ -449,7 +462,8 @@ def _extract_raw_geometry(
                 pass
         elif is_model and in_ent in ("TEXT", "MTEXT") and "10" in cur and len(rooms) < 1500:
             try:
-                txt = _clean_text(cur.get("1", "") + cur.get("3", ""))
+                # DXF group code 3 precedes group code 1 for >250-char MTEXT
+                txt = _clean_text(cur.get("3", "") + cur.get("1", ""))
                 if txt and len(txt) <= 90:
                     rooms.append(
                         RoomLabel(
@@ -656,15 +670,26 @@ def _build_nav_grid(
                 blocked.add((gx, gy))
 
     door_cells: set[tuple[int, int]] = set()
+    min_door_sep_u = 1.2 / scale_to_m
+    dedup_doors: list[tuple[float, float]] = []
     for dx, dy in doors:
+        if all(math.hypot(dx - ux, dy - uy) >= min_door_sep_u for ux, uy in dedup_doors):
+            dedup_doors.append((dx, dy))
+            if len(dedup_doors) >= 350:
+                break
+
+    for dx, dy in dedup_doors:
         gx = int((dx - min_x) // cell_u)
         gy = int((dy - min_y) // cell_u)
-        for ox in (-1, 0, 1):
-            for oy in (-1, 0, 1):
+        if 0 <= gx < cols and 0 <= gy < rows:
+            door_cells.add((gx, gy))
+            blocked.discard((gx, gy))
+            for ox, oy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
                 c = (gx + ox, gy + oy)
-                if 0 <= c[0] < cols and 0 <= c[1] < rows:
-                    door_cells.add(c)
+                if 0 <= c[0] < cols and 0 <= c[1] < rows and c in blocked:
+                    # Punch a single pass-through cell across thin walls without erasing nearby partitions
                     blocked.discard(c)
+                    break
 
     return NavGrid(
         origin_x=min_x,
@@ -762,15 +787,29 @@ def run_geometry_cluster_agent(dxf_path: Path, unit_mode: str = "AUTO", default_
         unit_name, scale_to_m = "m", 1.0
     else:
         has_mm_dim = any(_DIM_MM_RE.search(r.name) for r in kept_rooms)
-        if insunits == 4 or has_mm_dim or max(span_x, span_y) > 800.0:
+        if insunits == 6 and not has_mm_dim:
+            unit_name, scale_to_m = "m", 1.0
+        elif insunits == 4 or has_mm_dim or max(span_x, span_y) > 800.0:
             unit_name, scale_to_m = "mm", 0.001
         else:
             unit_name, scale_to_m = "m", 1.0
 
+    width_m = span_x * scale_to_m
+    height_m = span_y * scale_to_m
+    if width_m < 2.0 or height_m < 2.0 or len(kept_segs) < 6:
+        raise ValueError(
+            f"Architectural footprint too small ({width_m:.2f}m x {height_m:.2f}m, {len(kept_segs)} segments) "
+            "or file is only an unresolved external XREF coordination sheet. Select the underlying architectural DXF plan instead."
+        )
+
     wall_segs = [s for s in kept_segs if _is_wall_layer(s.layer)]
     if len(wall_segs) < 12:
         min_wall_len_u = 0.8 / scale_to_m
-        wall_segs = [s for s in kept_segs if math.hypot(s.x2 - s.x1, s.y2 - s.y1) >= min_wall_len_u]
+        wall_segs = [
+            s
+            for s in kept_segs
+            if not _is_non_wall_layer(s.layer) and math.hypot(s.x2 - s.x1, s.y2 - s.y1) >= min_wall_len_u
+        ]
     mech_segs = [s for s in kept_segs if _is_mech_layer(s.layer)]
 
     cell_size_units = 4.0 / scale_to_m
@@ -887,9 +926,11 @@ def run_australian_code_agent(model: SpatialModel, spec: AustralianCodeSpec) -> 
         "duration_ms": int((time.perf_counter() - t0) * 1000),
         "summary": (
             f"Locked {spec.jurisdiction_pack} | {spec.ncc_class} ({spec.hazard_class}): "
-            f"{len(exit_coords)} exit(s), {len(ca_rooms)} CA room(s), {len(oh1_rooms)} OH1 room(s)."
+            f"{len(exit_coords)} exit(s), {len(ca_rooms)} CA room(s), {len(oh1_rooms)} OH1 room(s)"
+            f"{' (WARNING: no exit labels matched — fallback perimeter exits will be synthesized)' if not exit_coords else ''}."
         ),
     }
+    profile["fabricated_exits"] = not bool(exit_coords)
     return profile, trace
 
 
@@ -934,50 +975,84 @@ def _apply_mep_clash_offset(model: SpatialModel, x: float, y: float, label: str)
         return x, y, None
     thresh_u = 0.45 / model.unit_scale_to_m
     offset_u = 0.40 / model.unit_scale_to_m
+    ng = model.nav_grid
     for ms in model.mech_segments[:600]:
         if _point_to_segment_dist(x, y, ms) < thresh_u:
+            for dx, dy in ((offset_u, offset_u), (-offset_u, offset_u), (offset_u, -offset_u), (-offset_u, -offset_u)):
+                nx, ny = x + dx, y + dy
+                if not (model.min_x <= nx <= model.max_x and model.min_y <= ny <= model.max_y):
+                    continue
+                if ng:
+                    gx = int((nx - ng.origin_x) // ng.cell_u)
+                    gy = int((ny - ng.origin_y) // ng.cell_u)
+                    if (gx, gy) in ng.blocked:
+                        continue
+                if any(_point_to_segment_dist(nx, ny, m2) < thresh_u * 0.7 for m2 in model.mech_segments[:600]):
+                    continue
+                return nx, ny, f"Head {label} moved 0.4 m clear of mechanical/duct layer ({ms.layer})"
             nx, ny = x + offset_u, y + offset_u
-            return nx, ny, f"Head {label} moved 0.4 m clear of mechanical/duct layer ({ms.layer})"
+            return nx, ny, f"Head {label} moved 0.4 m near mechanical/duct layer ({ms.layer}; verify clearance)"
     return x, y, None
 
 
-def _generate_grid_points(model: SpatialModel, spacing_m: float, max_points: int = 1200) -> tuple[list[tuple[float, float]], int]:
+def _generate_grid_points(
+    model: SpatialModel, spacing_m: float, max_points: int = 1200
+) -> tuple[list[tuple[float, float]], int, float]:
     step = max(spacing_m / model.unit_scale_to_m, 0.5)
-    est_cols = (model.max_x - model.min_x) / step
-    est_rows = (model.max_y - model.min_y) / step
-    if est_cols * est_rows > max_points * 3:
-        factor = math.sqrt((est_cols * est_rows) / max_points)
-        step *= factor
+    # Estimate occupied floor area accurately before stepping so thinning stays uniform across X & Y
+    occ_area_u2 = (
+        len(model.occupied_cells) * (model.cell_size_units ** 2)
+        if model.occupied_cells
+        else max(model.max_x - model.min_x, 1.0) * max(model.max_y - model.min_y, 1.0)
+    )
+    est_pts = occ_area_u2 / max(step * step, 1e-6)
+    if est_pts > max_points * 0.92:
+        step *= math.sqrt(est_pts / (max_points * 0.85))
 
-    pts: list[tuple[float, float]] = []
-    nudged_count = 0
-    x = model.min_x + step * 0.5
-    while x <= model.max_x - step * 0.2:
-        y = model.min_y + step * 0.5
-        while y <= model.max_y - step * 0.2:
-            if _is_inside_occupied(model, x, y):
-                cx, cy, nudged = _apply_wall_clearance(model, x, y)
-                if nudged:
-                    nudged_count += 1
-                pts.append((cx, cy))
-                if len(pts) >= max_points:
-                    return pts, nudged_count
-            y += step
-        x += step
-    return pts, nudged_count
+    def _sample(cur_step: float) -> tuple[list[tuple[float, float]], int]:
+        pts_out: list[tuple[float, float]] = []
+        nudged = 0
+        x = model.min_x + cur_step * 0.5
+        while x <= model.max_x - cur_step * 0.2:
+            y = model.min_y + cur_step * 0.5
+            while y <= model.max_y - cur_step * 0.2:
+                if _is_inside_occupied(model, x, y):
+                    cx, cy, did_nudge = _apply_wall_clearance(model, x, y)
+                    if did_nudge:
+                        nudged += 1
+                    pts_out.append((cx, cy))
+                y += cur_step
+            x += cur_step
+        return pts_out, nudged
+
+    pts, nudged_count = _sample(step)
+    while len(pts) > max_points:
+        step *= math.sqrt(len(pts) / (max_points * 0.88))
+        pts, nudged_count = _sample(step)
+
+    actual_spacing_m = round(step * model.unit_scale_to_m, 2)
+    return pts, nudged_count, actual_spacing_m
 
 
 def _route_sized_sprinkler_pipework(
     model: SpatialModel, sprinklers: list[PlacedDevice], riser_pt: tuple[float, float], min_remote_bar: float
 ) -> tuple[list[PipeOrCableRoute], float, dict]:
-    """Connect sprinklers into sized branch lines (Ø25-Ø100) + main header & run concept hydraulic check."""
-    if len(sprinklers) < 2:
+    """Connect sprinklers into sized branch lines (Ø25-Ø100) + main header & run concept Hazen-Williams check."""
+    if not sprinklers:
         return [], 0.0, {
             "remote_head": "N/A",
-            "remote_pressure_bar": 3.20,
+            "remote_pressure_bar": 0.0,
             "min_required_bar": min_remote_bar,
-            "status": "PASS",
-            "summary": f"Single/zero head check: 3.20 bar >= {min_remote_bar:.2f} bar — PASS",
+            "status": "N/A",
+            "summary": "No sprinklers placed — hydraulic check skipped.",
+        }
+    if len(sprinklers) == 1:
+        return [], 0.0, {
+            "remote_head": sprinklers[0].label,
+            "remote_pressure_bar": 2.85,
+            "min_required_bar": min_remote_bar,
+            "status": "PASS" if 2.85 >= min_remote_bar else "REVIEW",
+            "summary": f"Single-head check {sprinklers[0].label}: 2.85 bar vs {min_remote_bar:.2f} bar min — {'PASS' if 2.85 >= min_remote_bar else 'REVIEW'}",
         }
 
     bucket_u = max(2.2 / model.unit_scale_to_m, 0.5)
@@ -1054,22 +1129,36 @@ def _route_sized_sprinkler_pipework(
             )
         )
 
-    # Preliminary Hazen-Williams remote-head hydraulic check (3.20 bar nominal ZCV supply)
+    # Concept Hazen-Williams remote-head friction calculation (C=120, 3.20 bar ZCV supply, 80 L/min per remote head)
     remote_sp = max(sprinklers, key=lambda sp: math.hypot(sp.x - riser_pt[0], sp.y - riser_pt[1]))
-    run_m = math.hypot(remote_sp.x - riser_pt[0], remote_sp.y - riser_pt[1]) * model.unit_scale_to_m * 1.25
-    # Approximate equivalent friction loss (bar/m) along properly sized main + branch
-    loss_bar = 0.014 * run_m + 0.35
-    est_bar = max(0.35, round(3.20 - loss_bar, 2))
+    run_m = max(math.hypot(remote_sp.x - riser_pt[0], remote_sp.y - riser_pt[1]) * model.unit_scale_to_m * 1.25, 2.0)
+    remote_rkey = int(round((remote_sp.y - model.min_y) / bucket_u))
+    remote_branch_heads = max(len(rows.get(remote_rkey, [remote_sp])), 1)
+    branch_lbl, branch_diam = _size_pipe_by_heads(remote_branch_heads)
+
+    # Simultaneous design operating flow: up to 6 heads on main (480 L/min) and up to 3 on remote branch (240 L/min)
+    q_main_m3s = (min(total_heads, 6) * 80.0) / 60000.0
+    q_branch_m3s = (min(remote_branch_heads, 3) * 80.0) / 60000.0
+    l_main_m = run_m * 0.70
+    l_branch_m = run_m * 0.30
+    c_hw = 120.0
+    hf_main_m = 10.67 * l_main_m * (q_main_m3s ** 1.852) / ((c_hw ** 1.852) * ((main_diam / 1000.0) ** 4.87))
+    hf_branch_m = 10.67 * l_branch_m * (q_branch_m3s ** 1.852) / ((c_hw ** 1.852) * ((branch_diam / 1000.0) ** 4.87))
+    # 0.0980665 bar/m water head + 0.35 bar ZCV static/fitting allowance
+    loss_bar = (hf_main_m + hf_branch_m) * 0.0980665 + 0.35
+    est_bar = max(0.10, round(3.20 - loss_bar, 2))
     status = "PASS" if est_bar >= min_remote_bar else "REVIEW"
     hyd = {
         "remote_head": remote_sp.label,
         "equivalent_run_m": round(run_m, 1),
         "main_size": main_lbl,
+        "branch_size": branch_lbl,
+        "hazen_williams_c": 120,
         "remote_pressure_bar": est_bar,
         "min_required_bar": min_remote_bar,
         "status": status,
         "summary": (
-            f"Most remote head {remote_sp.label} ({round(run_m, 1)}m run, main {main_lbl}) at "
+            f"Most remote head {remote_sp.label} ({round(run_m, 1)}m run, main {main_lbl} / branch {branch_lbl}, C=120) at "
             f"{est_bar:.2f} bar vs {min_remote_bar:.2f} bar min — {status}"
         ),
     }
@@ -1119,8 +1208,9 @@ def run_suppression_detection_agent(
     detector_list: list[PlacedDevice] = []
     ca_suppress_r = 4.2 / model.unit_scale_to_m
 
+    placed_sp_spacing_m = spec.sprinkler_spacing_m
     if spec.include_sprinklers:
-        pts, n1 = _generate_grid_points(model, spec.sprinkler_spacing_m, max_points=900)
+        pts, n1, placed_sp_spacing_m = _generate_grid_points(model, spec.sprinkler_spacing_m, max_points=900)
         nudged_total += n1
         idx_sp = 0
         for x, y in pts:
@@ -1181,7 +1271,7 @@ def run_suppression_detection_agent(
             )
 
     if spec.include_detection:
-        det_pts, n2 = _generate_grid_points(model, spec.detector_spacing_m, max_points=400)
+        det_pts, n2, _ = _generate_grid_points(model, spec.detector_spacing_m, max_points=400)
         nudged_total += n2
         heat_thresh = 5.0 / model.unit_scale_to_m
         for idx, (x, y) in enumerate(det_pts, start=1):
@@ -1199,18 +1289,19 @@ def run_suppression_detection_agent(
             devices.append(dev)
             detector_list.append(dev)
 
-        devices.append(
-            PlacedDevice(
-                device_type="FIP",
-                block_name="PYR_FIP",
-                layer="FA-SMOKE",
-                x=fip_anchor[0],
-                y=fip_anchor[1],
-                label="FIP-MAIN",
-                standard_ref="AS 1670.1 Cl 3.9",
-                spec_note="Fire Indicator Panel + Zone Control",
+        if detector_list:
+            devices.append(
+                PlacedDevice(
+                    device_type="FIP",
+                    block_name="PYR_FIP",
+                    layer="FA-SMOKE",
+                    x=fip_anchor[0],
+                    y=fip_anchor[1],
+                    label="FIP-MAIN",
+                    standard_ref="AS 1670.1 Cl 3.9",
+                    spec_note="Fire Indicator Panel + Zone Control",
+                )
             )
-        )
         loop_routes, loop_m = _route_alarm_loop(model, detector_list, fip_anchor)
         routes.extend(loop_routes)
     else:
@@ -1219,7 +1310,7 @@ def run_suppression_detection_agent(
     # Voice Evacuation Speakers (VE-SPKR)
     ve_count = 0
     if spec.include_voice_evac:
-        ve_pts, _ = _generate_grid_points(model, 15.0, max_points=120)
+        ve_pts, _, _ = _generate_grid_points(model, 15.0, max_points=120)
         for idx, (x, y) in enumerate(ve_pts, start=1):
             devices.append(
                 PlacedDevice(
@@ -1242,6 +1333,7 @@ def run_suppression_detection_agent(
         "alarm_loop_m": loop_m,
         "hydraulics": hyd,
         "ve_count": ve_count,
+        "placed_sprinkler_spacing_m": placed_sp_spacing_m,
     }
     trace = {
         "agent": "SuppressionDetectionAgent",
@@ -1370,8 +1462,10 @@ def run_hydrant_egress_agent(
     """Agent 4: Places FH-REEL, FA-MCP at exits, EL-EXIT, and runs wall-aware A* travel screen."""
     t0 = time.perf_counter()
     devices: list[PlacedDevice] = []
+    fabricated_exits = bool(code_profile.get("fabricated_exits"))
     exit_pts: list[tuple[float, float]] = list(code_profile.get("exit_coords") or [])
     if not exit_pts:
+        fabricated_exits = True
         m2 = 2.5 / model.unit_scale_to_m
         exit_pts = [
             (model.min_x + m2, model.min_y + m2),
@@ -1380,16 +1474,21 @@ def run_hydrant_egress_agent(
 
     u_1m = 1.0 / model.unit_scale_to_m
     if spec.include_hydrants:
-        hy_pts = _greedy_cover_anchors(model, exit_pts, spec.hydrant_radius_m, max_items=30)
+        # Hydrants favor perimeter corners, stairs, and riser access rather than cloning internal hose-reel anchors
+        hy_seeds = list(model.stair_points[:4]) + [
+            (model.min_x + 2.0 * u_1m, model.min_y + 2.0 * u_1m),
+            (model.max_x - 2.0 * u_1m, model.max_y - 2.0 * u_1m),
+        ] + exit_pts
+        hy_pts = _greedy_cover_anchors(model, hy_seeds, spec.hydrant_radius_m, max_items=30)
         rad_u = spec.hydrant_radius_m / model.unit_scale_to_m
         for idx, (x, y) in enumerate(hy_pts, start=1):
             devices.append(
                 PlacedDevice(
                     device_type="HYDRANT",
                     block_name="PYR_HYDRANT",
-                    layer="FH-REEL",
-                    x=x + 0.8 * u_1m,
-                    y=y - 0.8 * u_1m,
+                    layer="FH-HYD",
+                    x=x,
+                    y=y,
                     label=f"FH-{idx}",
                     standard_ref="AS 2419.1 / NFPA 14",
                     radius_units=rad_u,
@@ -1406,7 +1505,7 @@ def run_hydrant_egress_agent(
                     device_type="HOSE_REEL",
                     block_name="PYR_HOSE_REEL",
                     layer="FH-REEL",
-                    x=x + 2.4 * u_1m,
+                    x=x + 2.2 * u_1m,
                     y=y - 0.8 * u_1m,
                     label=f"FHR-{idx}",
                     standard_ref="AS 2441 / NFPA 14",
@@ -1444,7 +1543,7 @@ def run_hydrant_egress_agent(
                     spec_note="Illuminated Exit Sign",
                 )
             )
-        em_pts, _ = _generate_grid_points(model, spec.emergency_light_spacing_m, max_points=250)
+        em_pts, _, _ = _generate_grid_points(model, spec.emergency_light_spacing_m, max_points=250)
         for idx, (x, y) in enumerate(em_pts, start=1):
             devices.append(
                 PlacedDevice(
@@ -1461,6 +1560,7 @@ def run_hydrant_egress_agent(
 
     alerts: list[TravelAlert] = []
     routed_count = 0
+    direct_fallback_count = 0
     for r in model.rooms:
         if r.is_exit_anchor:
             continue
@@ -1476,6 +1576,8 @@ def run_hydrant_egress_agent(
 
         if mode == "WALL_ROUTED":
             routed_count += 1
+        else:
+            direct_fallback_count += 1
         if dist_m > spec.max_travel_distance_m:
             alerts.append(
                 TravelAlert(
@@ -1491,15 +1593,25 @@ def run_hydrant_egress_agent(
                 )
             )
 
+    egress_stats = {
+        "wall_routed": routed_count,
+        "direct_fallback": direct_fallback_count,
+        "total_alerts": len(alerts),
+        "alerts_shown_in_summary": min(len(alerts), 25),
+        "fabricated_exits": fabricated_exits,
+    }
+    code_profile["egress_stats"] = egress_stats
+
     trace = {
         "agent": "HydrantEgressAgent",
         "duration_ms": int((time.perf_counter() - t0) * 1000),
         "summary": (
-            f"Placed {sum(1 for d in devices if d.device_type == 'HYDRANT')} hydrants, "
-            f"{sum(1 for d in devices if d.device_type == 'HOSE_REEL')} hose reels, "
+            f"Placed {sum(1 for d in devices if d.device_type == 'HYDRANT')} hydrants (FH-HYD), "
+            f"{sum(1 for d in devices if d.device_type == 'HOSE_REEL')} hose reels (FH-REEL), "
             f"{sum(1 for d in devices if d.device_type == 'MCP')} MCPs, "
             f"{sum(1 for d in devices if d.device_type in ('EXIT_SIGN', 'EMERG_LIGHT'))} egress devices; "
-            f"{routed_count} A* checks, {len(alerts)} travel alert(s)."
+            f"{routed_count} wall-routed / {direct_fallback_count} direct-fallback checks, {len(alerts)} travel alert(s)"
+            f"{' [FALLBACK EXITS]' if fabricated_exits else ''}."
         ),
     }
     return devices, alerts, trace
@@ -1681,7 +1793,8 @@ def _build_interactive_svg(
         "FA-SMOKE": "#facc15",
         "FA-MCP": "#f43f5e",
         "VE-SPKR": "#c084fc",
-        "FH-REEL": "#ef4444",
+        "FH-HYD": "#dc2626",
+        "FH-REEL": "#f97316",
         "CA-AGENT": "#2dd4bf",
         "EL-EXIT": "#22c55e",
     }
@@ -1746,7 +1859,7 @@ def _build_interactive_svg(
     parts.append("</g>")
 
     parts.append(
-        f'<rect x="10" y="8" width="{w - 20:.0f}" height="24" rx="4" fill="#7f1d1d" fill-opacity="0.9"/>'
+        f'<rect id="cadStatusBanner" x="10" y="8" width="{w - 20:.0f}" height="24" rx="4" fill="#7f1d1d" fill-opacity="0.9"/>'
         f'<text x="20" y="24" fill="#fef2f2" font-size="10.5" font-weight="bold">'
         f'DRAFT ({html.escape(spec.jurisdiction_pack)} | {html.escape(spec.ncc_class)} / {html.escape(spec.hazard_class)}) — CHECKED: {html.escape(engineer_signoff)} — NOT FOR CONSTRUCTION</text>'
     )
@@ -1780,7 +1893,8 @@ def run_cad_drafter_qa_agent(
         ("FA-ALARM-LOOP", 50),
         ("FA-MCP", 1),
         ("VE-SPKR", 6),
-        ("FH-REEL", 1),
+        ("FH-HYD", 1),
+        ("FH-REEL", 30),
         ("CA-AGENT", 3),
         ("EL-EXIT", 3),
         ("COVERAGE-RINGS", 30),
@@ -1850,20 +1964,21 @@ def run_cad_drafter_qa_agent(
 
     hyd = supp_meta.get("hydraulics", {})
     counts = {
-        "Sprinkler Heads K5.6 68°C (FP-SPRK)": sum(1 for d in devices if d.device_type == "SPRINKLER"),
-        "Sized Sprinkler Pipework (FP-PIPE, m)": supp_meta.get("sprinkler_pipe_m", 0.0),
-        "Smoke Detectors (FA-SMOKE)": sum(1 for d in devices if d.device_type == "SMOKE_DET"),
-        "Heat Detectors (FA-SMOKE)": sum(1 for d in devices if d.device_type == "HEAT_DET"),
-        "Fire Indicator Panel (FA-SMOKE)": sum(1 for d in devices if d.device_type == "FIP"),
-        "Manual Call Points (FA-MCP)": sum(1 for d in devices if d.device_type == "MCP"),
-        "Addressable Alarm Loop (m)": supp_meta.get("alarm_loop_m", 0.0),
-        "Voice Evac Speakers (VE-SPKR)": sum(1 for d in devices if d.device_type == "VOICE_SPKR"),
-        "Fire Hydrants (FH-REEL)": sum(1 for d in devices if d.device_type == "HYDRANT"),
-        "Fire Hose Reels (FH-REEL)": sum(1 for d in devices if d.device_type == "HOSE_REEL"),
-        "Clean Agent Units (CA-AGENT)": sum(1 for d in devices if d.device_type in ("CLEAN_AGENT_CYL", "CLEAN_AGENT_NOZ")),
-        "Exit Signs (EL-EXIT)": sum(1 for d in devices if d.device_type == "EXIT_SIGN"),
-        "Emergency Luminaires (EL-EXIT)": sum(1 for d in devices if d.device_type == "EMERG_LIGHT"),
-        "NCC Travel-Distance Alerts": len(alerts),
+        DEVICE_COUNT_KEYS["SPRINKLER"]: sum(1 for d in devices if d.device_type == "SPRINKLER"),
+        DEVICE_COUNT_KEYS["PIPE_M"]: supp_meta.get("sprinkler_pipe_m", 0.0),
+        DEVICE_COUNT_KEYS["SMOKE_DET"]: sum(1 for d in devices if d.device_type == "SMOKE_DET"),
+        DEVICE_COUNT_KEYS["HEAT_DET"]: sum(1 for d in devices if d.device_type == "HEAT_DET"),
+        DEVICE_COUNT_KEYS["FIP"]: sum(1 for d in devices if d.device_type == "FIP"),
+        DEVICE_COUNT_KEYS["MCP"]: sum(1 for d in devices if d.device_type == "MCP"),
+        DEVICE_COUNT_KEYS["ALARM_LOOP_M"]: supp_meta.get("alarm_loop_m", 0.0),
+        DEVICE_COUNT_KEYS["VOICE_SPKR"]: sum(1 for d in devices if d.device_type == "VOICE_SPKR"),
+        DEVICE_COUNT_KEYS["HYDRANT"]: sum(1 for d in devices if d.device_type == "HYDRANT"),
+        DEVICE_COUNT_KEYS["HOSE_REEL"]: sum(1 for d in devices if d.device_type == "HOSE_REEL"),
+        DEVICE_COUNT_KEYS["CA_CYL"]: sum(1 for d in devices if d.device_type == "CLEAN_AGENT_CYL"),
+        DEVICE_COUNT_KEYS["CA_NOZ"]: sum(1 for d in devices if d.device_type == "CLEAN_AGENT_NOZ"),
+        DEVICE_COUNT_KEYS["EXIT_SIGN"]: sum(1 for d in devices if d.device_type == "EXIT_SIGN"),
+        DEVICE_COUNT_KEYS["EMERG_LIGHT"]: sum(1 for d in devices if d.device_type == "EMERG_LIGHT"),
+        DEVICE_COUNT_KEYS["TRAVEL_ALERTS"]: len(alerts),
     }
 
     y_cur = 564.0
@@ -1876,7 +1991,7 @@ def run_cad_drafter_qa_agent(
     y_cur -= 8
     layout.add_text(
         f"FIRE CODE: {spec.jurisdiction_pack[:24]} | CHECKED: Awaiting engineer | STAMP: Pending",
-        dxfattribs={"layer": "FH-REEL", "height": 3.5},
+        dxfattribs={"layer": "AU-TITLEBLOCK", "height": 3.5},
     ).set_placement((592, y_cur))
     y_cur -= 12
     for line in [
@@ -1894,6 +2009,15 @@ def run_cad_drafter_qa_agent(
     out_dxf_path.parent.mkdir(parents=True, exist_ok=True)
     doc.saveas(str(out_dxf_path))
 
+    placed_sp_m = supp_meta.get("placed_sprinkler_spacing_m", spec.sprinkler_spacing_m)
+    pack_lh_max = code_profile["pack"]["lh_max_spacing_m"]
+    actual_grid_audit = (
+        f"Sprinklers placed at {placed_sp_m:.2f}m centres "
+        f"(requested {spec.sprinkler_spacing_m:.1f}m). "
+        f"{spec.jurisdiction_pack} allows up to {pack_lh_max:.1f}m for {spec.hazard_class} "
+        f"({'WITHIN LIMIT' if placed_sp_m <= pack_lh_max else 'EXCEEDS NOMINAL LH LIMIT'})."
+    )
+
     svg = _build_interactive_svg(model, devices, routes, alerts, spec)
     summary = {
         "source_filename": source_filename,
@@ -1907,7 +2031,10 @@ def run_cad_drafter_qa_agent(
         "wall_cleared_nudges": supp_meta.get("wall_cleared_nudges", 0),
         "mep_clash_logs": supp_meta.get("mep_clash_logs", []),
         "hydraulics": hyd,
-        "grid_spacing_audit": code_profile["grid_audit"],
+        "requested_sprinkler_spacing_m": spec.sprinkler_spacing_m,
+        "placed_sprinkler_spacing_m": placed_sp_m,
+        "grid_spacing_audit": actual_grid_audit,
+        "egress_check_stats": code_profile.get("egress_stats", {}),
         "title_block_stamp": {
             "project": source_filename,
             "rev": "Rev A",
@@ -1922,6 +2049,7 @@ def run_cad_drafter_qa_agent(
             {"room": a.room_name, "distance_m": a.distance_m, "limit_m": a.limit_m, "path_mode": a.path_mode}
             for a in alerts[:25]
         ],
+        "travel_alerts_truncated": len(alerts) > 25,
         "rules_applied": code_profile["rules_applied"],
         "assumptions": code_profile["assumptions"],
     }
